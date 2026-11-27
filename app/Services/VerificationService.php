@@ -478,8 +478,7 @@ class VerificationService
             );
         }
 
-        $examType = strtolower((string) ($exam->assessment_type ?? 'exam'));
-        $examRequiresPayment = ! in_array($examType, ['test', 'makeup'], true);
+        $examRequiresPayment = AssessmentTimeService::requiresPayment($exam);
 
         if (
             $examRequiresPayment

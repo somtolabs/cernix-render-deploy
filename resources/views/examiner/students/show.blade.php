@@ -190,36 +190,40 @@
 
 {{-- Student Profile Header --}}
 <div class="sph-header">
-    <div class="sph-top">
-        <div style="display:flex;align-items:center;gap:16px">
+    <div class="sph-top" style="flex-wrap:wrap;gap:12px">
+        <div style="display:flex;align-items:center;gap:16px;min-width:0">
             @php
-                $photoPath = $student->profile_photo_path ?? $student->photo_path ?? null;
+                $photoPath = $student->profile_photo_path ?? null;
                 $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                 $initials = strtoupper(substr($student->full_name ?? 'ST', 0, 2));
+                $pStatus = $student->photo_status ?? 'pending';
+                $pBadgeCls = $pStatus === 'approved' ? 'APPROVED' : ($pStatus === 'rejected' ? 'REJECTED' : '');
+                $pBadgeStyle = $pBadgeCls === '' ? 'background:rgba(166,118,59,.14);color:var(--amber);border:1px solid rgba(166,118,59,.28);' : '';
             @endphp
-            <div style="width:52px;height:52px;border-radius:9999px;background:var(--bg-2, #f1f5f9);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:15px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+            <div style="position:relative;width:52px;height:52px;border-radius:8px;background:var(--bg-2, #f5f5f2);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:15px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                <span>{{ $initials }}</span>
                 @if($photoUrl)
-                    <img src="{{ $photoUrl }}" alt="{{ $student->full_name }}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
-                @else
-                    <span>{{ $initials }}</span>
+                    <img src="{{ $photoUrl }}" alt="{{ $student->full_name }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                 @endif
             </div>
-            <div>
+            <div style="min-width:0">
                 <div class="sph-name">{{ $student->full_name }}</div>
                 <div class="sph-matric">{{ $student->matric_no }}</div>
             </div>
         </div>
         <div style="text-align:right">
-            <span class="ex-badge {{ ($student->photo_status ?? '') === 'approved' ? 'APPROVED' : 'REJECTED' }}" style="font-size:11px">
-                Photo: {{ ucfirst($student->photo_status ?? 'pending') }}
+            <span class="ex-badge {{ $pBadgeCls }}" style="font-size:11px;{{ $pBadgeStyle }}">
+                Photo: {{ ucwords(str_replace('_', ' ', $pStatus)) }}
             </span>
         </div>
     </div>
     <div class="sph-meta-strip">
         <div class="sph-meta-item">Department: <strong>{{ $student->dept_name ?? 'N/A' }}</strong></div>
         <div class="sph-meta-item">Faculty: <strong>{{ $student->faculty ?? 'N/A' }}</strong></div>
-        <div class="sph-meta-item">Level: <strong>{{ $student->level }} Level</strong></div>
-        <div class="sph-meta-item">Academic Session: <strong>{{ $student->session_id ?? 'N/A' }}</strong></div>
+        @php $dispLevel = $student->resolved_level ?? $student->level ?? null; @endphp
+        <div class="sph-meta-item">Level: <strong>{{ $dispLevel ? ($dispLevel . ' Level') : 'Not Specified' }}</strong></div>
+        @php $dispSession = trim(($student->semester ?? '') . ' ' . ($student->academic_year ?? '')); @endphp
+        <div class="sph-meta-item">Academic Session: <strong>{{ $dispSession ?: ($student->session_id ?? 'N/A') }}</strong></div>
     </div>
 </div>
 
@@ -243,9 +247,9 @@
     </div>
 </div>
 
-{{-- Grouped Assessments List --}}
+{{-- Grouped Assessments List (Current Course Focus pinned first when active) --}}
 <div>
-    <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0 0 16px">Assessment Records (Grouped by Course)</h2>
+    <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0 0 14px">Course Assessments &amp; Verification Activity</h2>
 
     @forelse($assessmentHistories as $h)
         @php
@@ -253,27 +257,40 @@
             $att = $h['attendance'];
             $token = $h['token'];
             $scans = $h['scans'];
+            $isFocused = !empty($h['is_current_focus']);
+            $qrLabel = match (strtoupper((string) ($token->status ?? ''))) {
+                'UNUSED'  => 'Valid / Ready for Entry',
+                'USED'    => 'Used · Verified',
+                'REVOKED' => 'Revoked',
+                default   => 'Not Generated',
+            };
         @endphp
-        <div class="ac-card">
+        <div class="ac-card" style="{{ $isFocused ? 'border-color:var(--navy);border-width:1.5px;' : '' }}">
             <div class="ac-card-head">
                 <div>
-                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        @if($isFocused)
+                            <span class="ex-badge" style="background:var(--navy);color:#fff;font-size:10px">Current Course</span>
+                        @endif
                         <span class="ac-course-code">{{ $tt->course_code }}</span>
                         <span class="ex-badge" style="background:rgba(15,23,42,.06);color:var(--ink-2);font-size:10px">{{ strtoupper($tt->assessment_type ?? 'exam') }}</span>
+                        <span class="ex-badge" style="background:{{ !empty($h['is_enrolled']) ? 'rgba(85,117,101,.13)' : 'rgba(138,91,91,.13)' }};color:{{ !empty($h['is_enrolled']) ? 'var(--emerald)' : 'var(--red)' }};font-size:10px">
+                            {{ !empty($h['is_enrolled']) ? ('Enrolled' . (!empty($h['candidate_type']) ? ' · ' . ucfirst($h['candidate_type']) : '')) : 'Not on Register' }}
+                        </span>
                         @if(isset($h['time_status']))
                             @php $ts = $h['time_status']; @endphp
                             @if($ts->is_early_scanning)
-                                <span class="ex-badge" style="background:#e0e7ff;color:#3730a3;font-size:10px">Early Scanning</span>
+                                <span class="ex-badge" style="background:rgba(51,71,95,.1);color:var(--navy);border:1px solid rgba(51,71,95,.22);font-size:10px">Early Scanning</span>
                             @elseif($ts->is_regular_scanning)
-                                <span class="ex-badge" style="background:#dcfce7;color:#15803d;font-size:10px">Regular Scanning</span>
+                                <span class="ex-badge" style="background:rgba(85,117,101,.13);color:var(--emerald);border:1px solid rgba(85,117,101,.26);font-size:10px">Regular Scanning</span>
                             @elseif($ts->is_late_scanning)
-                                <span class="ex-badge" style="background:#fef3c7;color:#b45309;font-size:10px">Late Scanning</span>
+                                <span class="ex-badge" style="background:rgba(166,118,59,.13);color:var(--amber);border:1px solid rgba(166,118,59,.26);font-size:10px">Late Scanning</span>
                             @elseif($ts->is_invalid_schedule)
-                                <span class="ex-badge" style="background:#fee2e2;color:#991b1b;font-size:10px">Schedule Incomplete</span>
+                                <span class="ex-badge" style="background:rgba(138,91,91,.13);color:var(--red);border:1px solid rgba(138,91,91,.26);font-size:10px">Schedule Incomplete</span>
                             @elseif($ts->is_closed)
-                                <span class="ex-badge" style="background:#f1f5f9;color:#64748b;font-size:10px">Closed</span>
+                                <span class="ex-badge" style="background:var(--bg-2);color:var(--ink-3);font-size:10px">Closed</span>
                             @else
-                                <span class="ex-badge" style="background:#f1f5f9;color:#64748b;font-size:10px">Upcoming</span>
+                                <span class="ex-badge" style="background:var(--bg-2);color:var(--ink-3);font-size:10px">Upcoming</span>
                             @endif
                         @endif
                         @if($h['status'] === 'submitted')
@@ -286,7 +303,14 @@
                             <span class="aws-status-pill absent">Absent</span>
                         @endif
                     </div>
-                    <div class="ac-course-title">{{ $tt->course_title }}</div>
+                    <div class="ac-course-title">
+                        {{ $tt->course_title }}
+                        @if(!empty($tt->examination_title))
+                            <span style="display:block;font-size:11.5px;color:var(--navy);margin-top:2px">
+                                Examination: {{ $tt->examination_title }}@if(!empty($tt->examination_reference)) ({{ $tt->examination_reference }})@endif
+                            </span>
+                        @endif
+                    </div>
                 </div>
                 <div>
                     <a href="{{ $h['workspace_url'] }}" class="ex-action secondary" style="min-height:30px;padding:0 12px;font-size:11px">Open Workspace &rarr;</a>
@@ -296,31 +320,21 @@
             <div class="ac-body">
                 <div class="ac-status-strip">
                     <div class="ac-status-item">
-                        Date & Venue:
-                        <strong>{{ \Carbon\Carbon::parse($tt->exam_date)->format('D, d M Y') }} &bull; {{ $tt->venue }}</strong>
+                        Schedule &amp; Venue:
+                        <strong>{{ \Carbon\Carbon::parse($tt->exam_date)->format('d M Y') }} &middot; {{ substr((string)$tt->start_time, 0, 5) }}&ndash;{{ substr((string)$tt->end_time, 0, 5) }} &middot; {{ $tt->venue }}</strong>
                     </div>
                     <div class="ac-status-item">
-                        Scheduled Time:
-                        <strong>{{ $tt->start_time }} - {{ $tt->end_time }} ({{ $h['duration'] }})</strong>
-                    </div>
-                    <div class="ac-status-item">
-                        Invigilator:
-                        <strong>{{ $tt->examiner_name ?? 'Unassigned' }}</strong>
+                        QR Access Status:
+                        <strong>{{ $qrLabel }}</strong>
                     </div>
                     <div class="ac-status-item">
                         Check-in Time:
                         <strong>{{ $att?->checked_in_at ? \Carbon\Carbon::parse($att->checked_in_at)->format('H:i:s') : 'Not Checked In' }}</strong>
                     </div>
                     <div class="ac-status-item">
-                        Submission Time:
+                        Submission / Exit Time:
                         <strong>{{ $att?->submitted_at ? \Carbon\Carbon::parse($att->submitted_at)->format('H:i:s') : 'Not Submitted' }}</strong>
                     </div>
-                    @if($token)
-                        <div class="ac-status-item">
-                            QR Pass Token:
-                            <strong>{{ substr($token->token_id, 0, 8) }}... ({{ $token->status }})</strong>
-                        </div>
-                    @endif
                 </div>
 
                 {{-- Scans strictly belonging to this assessment --}}
@@ -350,13 +364,13 @@
                                             <td style="font-family:'JetBrains Mono',monospace">{{ $sc['time'] }}</td>
                                             <td>
                                                 @if(($sc['scan_classification'] ?? null) === 'early_scan')
-                                                    <span class="ex-badge" style="background:#e0e7ff;color:#3730a3;font-size:10px">Early Scan</span>
+                                                    <span class="ex-badge" style="background:rgba(51,71,95,.1);color:var(--navy);font-size:10px">Early Scan</span>
                                                 @elseif(($sc['scan_classification'] ?? null) === 'regular_scan')
-                                                    <span class="ex-badge" style="background:#dcfce7;color:#15803d;font-size:10px">Regular Scan</span>
+                                                    <span class="ex-badge" style="background:rgba(85,117,101,.14);color:var(--emerald);font-size:10px">Regular Scan</span>
                                                 @elseif(($sc['scan_classification'] ?? null) === 'late_scan')
-                                                    <span class="ex-badge" style="background:#fef3c7;color:#b45309;font-size:10px">Late Scan</span>
+                                                    <span class="ex-badge" style="background:rgba(166,118,59,.14);color:var(--amber);font-size:10px">Late Scan</span>
                                                 @else
-                                                    <span class="ex-badge" style="background:rgba(100,116,139,.12);color:#475569;font-size:10px">Standard</span>
+                                                    <span class="ex-badge" style="background:var(--bg-2);color:var(--ink-3);font-size:10px">Standard</span>
                                                 @endif
                                             </td>
                                             <td>

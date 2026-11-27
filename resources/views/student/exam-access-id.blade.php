@@ -4,43 +4,62 @@
 
 @section('student-content')
 <style>
-    .qr-pass-actions {
-        width: min(470px, 100%);
-        margin: 18px auto 0;
+    .qr-pass-top {
+        width: min(560px, 100%);
+        margin: 0 auto 14px;
         display: flex;
-        justify-content: flex-end;
-        gap: 9px;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+    .qr-pass-top h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--ink);
+    }
+    .qr-pass-actions {
+        width: min(560px, 100%);
+        margin: 14px auto 0;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
         flex-wrap: wrap;
     }
     .qr-pass-actions .btn {
-        min-height: 42px;
-        padding-inline: 16px;
-        border-radius: 10px;
+        min-height: 38px;
+        padding-inline: 14px;
+        border-radius: 8px;
         font-size: 13px;
     }
-    @media (max-width: 560px) {
+    @media (max-width: 520px) {
         .qr-pass-actions {
             display: grid;
             grid-template-columns: 1fr;
         }
-        .qr-pass-actions .btn {
-            width: 100%;
-        }
+        .qr-pass-actions .btn { width: 100%; }
     }
 </style>
 
-<div class="stu-head">
-    <p class="stu-head-eyebrow">Course Access</p>
-    <h1>Course QR Pass</h1>
-    <p>Your QR pass for this course, ready to present at the examination entrance.</p>
+<div class="qr-pass-top no-print">
+    <div>
+        <span style="display:block;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-4)">Examination Credential</span>
+        <h1>Course QR Pass</h1>
+    </div>
+    <a class="btn btn-ghost" style="min-height:34px;padding:0 12px;font-size:12px;border-radius:8px" href="{{ route('student.timetable', ['type' => \App\Services\AssessmentTimeService::normalizeType($passExam->assessment_type ?? null)]) }}">&larr; Schedule</a>
 </div>
 @if($token)
     @include('student.partials.exam-access-id')
     <p id="save-qr-err" style="text-align:center;font-size:12px;font-weight:700;color:var(--red);margin:10px 0 0;display:none"></p>
     <div class="qr-pass-actions no-print">
-        <button class="btn btn-primary" type="button" id="saveExamAccessId">Save Course QR</button>
-        <a class="btn btn-ghost" href="{{ route('student.exam-pass.course', ['timetable' => $passExam->id]) }}">Print Course QR</a>
-        <a class="btn btn-ghost" href="{{ route('student.timetable') }}">Back to My Exams</a>
+        <a class="btn btn-ghost" href="{{ route('student.timetable', ['type' => \App\Services\AssessmentTimeService::normalizeType($passExam->assessment_type ?? null)]) }}">&larr; Back to Schedule</a>
+        <div style="display:flex;gap:9px;flex-wrap:wrap">
+            <a class="btn btn-ghost" href="{{ route('student.exam-pass.course', ['timetable' => $passExam->id]) }}">Print Course QR</a>
+            <button class="btn btn-primary" type="button" id="saveExamAccessId">Save Course QR</button>
+        </div>
     </div>
 @else
     <div class="stu-empty">

@@ -38,7 +38,7 @@
     .sd-group-head a { font-size:11px; font-weight:900; color:var(--navy); text-decoration:none; opacity:.85; }
     .sd-group-head a:hover { opacity:1; }
 
-    .sd-kv { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:11px 18px; border-bottom:1px solid var(--line); font-size:13px; }
+    .sd-kv { display:flex; justify-content:space-between; align-items:baseline; gap:8px 14px; padding:11px 18px; border-bottom:1px solid var(--line); font-size:13px; flex-wrap:wrap; }
     .sd-kv:last-child { border-bottom:0; }
     .sd-kv-label { color:var(--ink-3); font-weight:600; }
     .sd-kv-value { color:var(--ink); font-weight:600; text-align:right; overflow-wrap:anywhere; }
@@ -46,6 +46,11 @@
 
     .sd-row { display:grid; grid-template-columns:8px minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
     .sd-row:last-child { border-bottom:0; }
+    @media (max-width:560px) {
+        .sd-row { grid-template-columns:8px minmax(0,1fr); }
+        .sd-row-meta { grid-column:2; text-align:left !important; align-items:flex-start !important; margin-top:4px; }
+        .sd-kv-value { text-align:left; }
+    }
     .sd-row-dot { width:8px; height:8px; border-radius:50%; background:var(--emerald); }
     .sd-row-dot.amber { background:var(--amber); }
     .sd-row-dot.red { background:var(--red); }
@@ -92,11 +97,25 @@
 
 <div class="admin-page-head">
     <div>
-        <div class="cx-eyebrow">Student Information</div>
-        <h1>Student Profile</h1>
+        <div class="cx-eyebrow">
+            @if(!empty($backContext) && $backContext['source'] === 'attendance')
+                Attendance
+                @if(!empty($backContext['department'])) &middot; {{ $backContext['department'] }} @endif
+                @if(!empty($backContext['level'])) &middot; {{ $backContext['level'] }} Level @endif
+            @elseif(!empty($backContext) && $backContext['source'] === 'scan-logs')
+                Verification Logs &middot; Student Record
+            @else
+                Student Information
+            @endif
+        </div>
+        <h1>Student Record &amp; Activity</h1>
     </div>
     <div class="sd-head-actions">
-        <a class="admin-action ghost" href="{{ route('admin.student-trace', ['q' => $student->matric_no]) }}">Trace Activity</a>
+        @if(!empty($backContext))
+            <a class="admin-action" href="{{ $backContext['url'] }}">&larr; {{ $backContext['label'] }}</a>
+        @endif
+        <a class="admin-action ghost" href="{{ route('admin.attendance', ['q' => $student->matric_no]) }}">Attendance Hierarchy</a>
+        <a class="admin-action ghost" href="{{ route('admin.student-trace', ['q' => $student->matric_no]) }}">Quick Trace</a>
         <a class="admin-action ghost" href="{{ route('admin.students') }}">All Students</a>
     </div>
 </div>
@@ -121,14 +140,31 @@
     </div>
 </div>
 
-{{-- ── Readiness quad ── --}}
+{{-- ── Overall Attendance & Readiness Summary ── --}}
+@php
+    $attSum = $attendanceSummary ?? ['assigned' => $courseAccess->count(), 'attended' => 0, 'submitted' => 0, 'writing' => 0, 'flagged' => 0];
+@endphp
 <div class="sd-group">
-    <div class="sd-group-head"><h2>Assessment Readiness</h2><span>{{ $courseAccess->count() }} assigned courses</span></div>
+    <div class="sd-group-head">
+        <h2>Attendance &amp; Verification Summary</h2>
+        <span>
+            Photo: {{ Str::headline($photoStatus) }} &middot;
+            Payment: {{ $payment ? 'Verified' : 'Pending' }} &middot;
+            Scans: {{ number_format($totalScans) }} ({{ number_format($scanCounts['APPROVED'] ?? 0) }} approved{{ ($scanCounts['DUPLICATE'] ?? 0) > 0 ? ', ' . number_format($scanCounts['DUPLICATE']) . ' repeated' : '' }}{{ ($scanCounts['REJECTED'] ?? 0) > 0 ? ', ' . number_format($scanCounts['REJECTED']) . ' rejected' : '' }})
+        </span>
+    </div>
     <div class="sd-stat-quad">
-        <div class="sd-stat-cell"><span>Payment</span><b class="{{ $payment ? 'ok' : 'warn' }}">{{ $payment ? 'Verified' : 'Pending' }}</b></div>
-        <div class="sd-stat-cell"><span>Photo</span><b class="{{ $photoStatus === 'approved' ? 'ok' : ($photoStatus === 'rejected' ? 'bad' : 'warn') }}">{{ Str::headline($photoStatus) }}</b></div>
-        <div class="sd-stat-cell"><span>QR Ready</span><b>{{ number_format($readyCourses) }}</b></div>
-        <div class="sd-stat-cell"><span>QR Used</span><b class="{{ $usedCourses > 0 ? 'ok' : '' }}">{{ number_format($usedCourses) }}</b></div>
+        <div class="sd-stat-cell"><span>Assigned Courses</span><b>{{ number_format($attSum['assigned']) }}</b></div>
+        <div class="sd-stat-cell"><span>Attended</span><b class="{{ $attSum['attended'] > 0 ? 'ok' : '' }}">{{ number_format($attSum['attended']) }}</b></div>
+        <div class="sd-stat-cell"><span>Scripts Submitted</span><b class="{{ $attSum['submitted'] > 0 ? 'ok' : '' }}">{{ number_format($attSum['submitted']) }}</b></div>
+        <div class="sd-stat-cell">
+            <span>{{ $attSum['flagged'] > 0 ? 'Flagged' : 'QR Ready / Used' }}</span>
+            @if($attSum['flagged'] > 0)
+                <b class="bad">{{ number_format($attSum['flagged']) }}</b>
+            @else
+                <b>{{ number_format($readyCourses) }} / {{ number_format($usedCourses) }}</b>
+            @endif
+        </div>
     </div>
 </div>
 
@@ -185,7 +221,12 @@
 @if(! empty($student->photo_path) || ! empty($student->id_card_path))
 <div class="sd-group">
     <div class="sd-group-head"><h2>Verification Media</h2>
-        <span class="admin-status {{ $photoStatus === 'approved' ? 'green' : ($photoStatus === 'rejected' ? 'red' : 'amber') }}">{{ Str::headline($photoStatus) }}</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="admin-status {{ $photoStatus === 'approved' ? 'green' : ($photoStatus === 'rejected' ? 'red' : 'amber') }}">{{ Str::headline($photoStatus) }}</span>
+            @if($student->has_portal_account ?? true)
+                <a class="admin-action ghost" href="{{ route('admin.photo-approvals', ['status' => $photoStatus, 'q' => $student->matric_no]) }}" style="min-height:28px;padding:0 10px;font-size:11px">Open in Photo Review &rarr;</a>
+            @endif
+        </div>
     </div>
     <div class="sd-media-grid">
         @if(! empty($student->photo_path))
@@ -208,72 +249,130 @@
 </div>
 @endif
 
-{{-- ── Assigned courses & QR access ── --}}
+{{-- ── Assigned Courses, Attendance & QR Access ── --}}
 <div class="sd-group">
-    <div class="sd-group-head"><h2>Assigned Courses and QR Access</h2><span>{{ $courseAccess->count() }} courses</span></div>
+    <div class="sd-group-head">
+        <h2>Assigned Courses and QR Access</h2>
+        <span>{{ $courseAccess->count() }} assessment{{ $courseAccess->count() !== 1 ? 's' : '' }} &middot; Attendance &amp; Participation</span>
+    </div>
     @forelse($courseAccess as $exam)
         @php
-            $dot = match($exam->qr_status) { 'Generated / Unused' => '', 'Used' => 'amber', 'Unavailable' => 'red', default => 'amber' };
+            $attSt = $exam->attendance_status ?? 'not_checked_in';
+            $dot = match($attSt) {
+                'submitted'  => '',
+                'checked_in' => 'amber',
+                'flagged'    => 'red',
+                default      => 'navy',
+            };
+            $attBadgeCls = match($attSt) {
+                'submitted'  => 'green',
+                'checked_in' => 'amber',
+                'flagged'    => 'red',
+                default      => 'neutral',
+            };
+            $exTypeLbl = match($exam->assessment_type ?? 'exam') {
+                'test'   => 'Test',
+                'makeup' => 'Make-up',
+                default  => 'Exam',
+            };
         @endphp
         <div class="sd-row">
             <span class="sd-row-dot {{ $dot }}"></span>
             <div class="sd-row-body">
-                <b>{{ $exam->course_code }} · {{ $exam->course_title ?: 'Course title not assigned' }}</b>
+                <b>
+                    {{ $exam->course_code }} &middot; {{ $exam->course_title ?: 'Course title not assigned' }}
+                    <span class="admin-status neutral" style="margin-left:6px;font-size:10px">{{ $exTypeLbl }}</span>
+                </b>
                 <span>
-                    {{ \Illuminate\Support\Carbon::parse($exam->exam_date)->format('D, d M Y') }} ·
-                    {{ substr($exam->start_time, 0, 5) }}{{ $exam->end_time ? '–' . substr($exam->end_time, 0, 5) : '' }} ·
+                    {{ \Illuminate\Support\Carbon::parse($exam->exam_date)->format('D, d M Y') }} &middot;
+                    {{ substr($exam->start_time, 0, 5) }}{{ $exam->end_time ? '–' . substr($exam->end_time, 0, 5) : '' }} &middot;
                     {{ $exam->venue ?: 'Hall not assigned' }}
+                    @if(!empty($exam->candidate_type) && $exam->candidate_type !== 'cohort_draft')
+                        &middot; Roster: {{ ucfirst(str_replace('_', ' ', $exam->candidate_type)) }}
+                    @endif
                 </span>
+                @if(!empty($exam->checked_in_at) || !empty($exam->submitted_at))
+                    <span style="color:var(--ink-2)">
+                        @if(!empty($exam->checked_in_at))
+                            Checked in {{ \Illuminate\Support\Carbon::parse($exam->checked_in_at)->format('H:i') }}
+                            @if(!empty($exam->entry_examiner_name)) ({{ $exam->entry_examiner_name }}) @endif
+                        @endif
+                        @if(!empty($exam->submitted_at))
+                            &middot; Submitted {{ \Illuminate\Support\Carbon::parse($exam->submitted_at)->format('H:i') }}
+                            @if(!empty($exam->exit_examiner_name)) ({{ $exam->exit_examiner_name }}) @endif
+                        @endif
+                        @if(($exam->checkin_method ?? '') === 'assisted')
+                            &middot; Assisted: {{ $exam->assisted_reason ?: 'Manual clearance' }}
+                        @endif
+                    </span>
+                @endif
+                @if(!empty($exam->course_scans) && $exam->course_scans->isNotEmpty())
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+                        @foreach($exam->course_scans as $cs)
+                            @php
+                                $csDec = strtoupper((string) ($cs->decision ?? ''));
+                                $csCls = strtolower((string) ($cs->scan_classification ?? ''));
+                                $csType = ($csDec === 'APPROVED' && in_array($csCls, ['departure', 'exit', 'late_exit', 'submission'], true)) ? 'Exit' : ($csDec === 'APPROVED' ? 'Entry' : ($csDec === 'DUPLICATE' ? 'Repeated' : 'Rejected'));
+                                $csColor = $csDec === 'APPROVED' ? 'var(--emerald)' : ($csDec === 'DUPLICATE' ? 'var(--amber)' : 'var(--red)');
+                            @endphp
+                            <a href="{{ route('admin.scan-logs.show', $cs->log_id) }}"
+                               style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;font-size:11px;text-decoration:none;background:var(--bg);color:var(--ink-2)">
+                                <span style="font-weight:800;color:{{ $csColor }}">{{ $csType }}</span>
+                                <span class="mono">{{ \Illuminate\Support\Carbon::parse($cs->timestamp)->format('H:i') }}</span>
+                                @if(!empty($cs->examiner_name))<span>&middot; {{ $cs->examiner_name }}</span>@endif
+                            </a>
+                        @endforeach
+                    </div>
+                @endif
             </div>
             <div class="sd-row-meta">
-                <span class="admin-status {{ match($exam->qr_status) { 'Generated / Unused' => 'green', 'Used' => 'amber', 'Unavailable' => 'red', default => 'amber' } }}">{{ $exam->qr_status }}</span>
-                @if($exam->last_scan_at)
-                    <span>{{ \Illuminate\Support\Carbon::parse($exam->last_scan_at)->format('d M, H:i') }}</span>
+                <span class="admin-status {{ $attBadgeCls }}">{{ $exam->attendance_label ?? 'Not Attended' }}</span>
+                <span class="admin-status {{ match($exam->qr_status) { 'Generated / Unused' => 'green', 'Used' => 'blue', 'Unavailable' => 'red', default => 'neutral' } }}" style="font-size:10px">QR: {{ $exam->qr_status }}</span>
+            </div>
+        </div>
+    @empty
+        <div class="sd-empty">No assessments assigned or recorded for this student yet.</div>
+    @endforelse
+</div>
+
+{{-- ── Chronological Student Activity ── --}}
+<div class="sd-group">
+    <div class="sd-group-head">
+        <h2>Chronological Activity</h2>
+        <span>
+            {{ $timeline->count() }} event{{ $timeline->count() !== 1 ? 's' : '' }}
+            &middot; <a href="{{ route('admin.scan-logs', ['q' => $student->matric_no]) }}">Full Scan History ({{ $totalScans }}) &rarr;</a>
+        </span>
+    </div>
+    @forelse($timeline as $event)
+        @php
+            $evKind = $event['kind'] ?? '';
+            $evDot = in_array($evKind, ['flag', 'scan_bad'], true)
+                ? 'red'
+                : (in_array($evKind, ['assisted', 'scan_warn'], true)
+                    ? 'amber'
+                    : (in_array($evKind, ['submitted', 'checkin', 'scan_ok', 'payment'], true) ? '' : 'navy'));
+        @endphp
+        <div class="sd-row">
+            <span class="sd-row-dot {{ $evDot }}"></span>
+            <div class="sd-row-body">
+                <b>{{ $event['label'] }}</b>
+                <span>{{ $event['meta'] }}</span>
+            </div>
+            <div class="sd-row-meta">
+                <span>{{ $event['time'] ? \Illuminate\Support\Carbon::parse($event['time'])->format('d M Y, H:i') : '—' }}</span>
+                @if(!empty($event['url']))
+                    <a href="{{ $event['url'] }}" style="color:var(--navy);text-decoration:none;font-weight:700">Inspect &rarr;</a>
                 @endif
             </div>
         </div>
     @empty
-        <div class="sd-empty">No course assigned yet.</div>
-    @endforelse
-</div>
-
-{{-- ── Scan History ── --}}
-<div class="sd-group">
-    <div class="sd-group-head"><h2>Scan History</h2>
-        <span>
-            {{ min(6, $scanHistory->count()) }} of {{ $totalScans }}
-            &middot; <a href="{{ route('admin.scan-logs', ['q' => $student->matric_no]) }}">View all</a>
-        </span>
-    </div>
-    <div class="sd-stat-quad" style="border-bottom:1px solid var(--line)">
-        <div class="sd-stat-cell"><span>Total</span><b>{{ number_format($totalScans) }}</b></div>
-        <div class="sd-stat-cell"><span>Approved</span><b class="ok">{{ number_format($scanCounts['APPROVED'] ?? 0) }}</b></div>
-        <div class="sd-stat-cell"><span>Rejected</span><b class="{{ ($scanCounts['REJECTED'] ?? 0) > 0 ? 'bad' : '' }}">{{ number_format($scanCounts['REJECTED'] ?? 0) }}</b></div>
-        <div class="sd-stat-cell"><span>Repeated</span><b class="{{ ($scanCounts['DUPLICATE'] ?? 0) > 0 ? 'warn' : '' }}">{{ number_format($scanCounts['DUPLICATE'] ?? 0) }}</b></div>
-    </div>
-    @forelse($scanHistory->take(6) as $row)
-        @php
-            $dot = $row->decision === 'APPROVED' ? '' : ($row->decision === 'DUPLICATE' ? 'amber' : 'red');
-            $lbl = $row->decision === 'DUPLICATE' ? 'REPEATED' : $row->decision;
-        @endphp
-        <div class="sd-row">
-            <span class="sd-row-dot {{ $dot }}"></span>
-            <div class="sd-row-body">
-                <b>{{ $row->course_code ?? 'Legacy pass' }} · {{ $lbl }}</b>
-                <span>By {{ $row->examiner_name ?? 'Unavailable' }}</span>
-            </div>
-            <div class="sd-row-meta">
-                <span>{{ $row->timestamp }}</span>
-                <a href="{{ route('admin.scan-logs.show', $row->log_id) }}" style="color:var(--navy);text-decoration:none;font-weight:700">View →</a>
-            </div>
-        </div>
-    @empty
-        <div class="sd-empty">No scan history for this student yet.</div>
+        <div class="sd-empty">No chronological attendance, payment, or verification events recorded yet.</div>
     @endforelse
 </div>
 
 {{-- ── Account Access controls ── --}}
-@if(isset($student->account_status) || \Illuminate\Support\Facades\Schema::hasColumn('students', 'account_status'))
+@if(($student->has_portal_account ?? true) && (isset($student->account_status) || \Illuminate\Support\Facades\Schema::hasColumn('students', 'account_status')))
 <div class="sd-group">
     <div class="sd-group-head"><h2>Account Access</h2>
         <span class="admin-status {{ $acctStatus === 'active' ? 'green' : ($acctStatus === 'suspended' ? 'red' : 'amber') }}">{{ Str::headline($acctStatus) }}</span>

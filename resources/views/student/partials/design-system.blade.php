@@ -88,7 +88,8 @@
     object-fit: cover; object-position: center;
     border: 3px solid var(--bg-2);
     box-shadow: 0 0 0 1px var(--line), var(--stu-shadow-2);
-    background: var(--bg);
+    background: var(--navy);
+    color: #fff;
     font-size: 28px;
 }
 .stu-avatar-wrap > .stu-avatar-fallback {
@@ -373,9 +374,8 @@
     100% { box-shadow: 0 0 0 0 rgba(85,117,101,0); background-color: transparent; }
 }
 
-/* "Awaiting review" — slow, calm amber breathing on pending status */
-.stu-breathe { animation: stuBreathe 2.6s ease-in-out infinite; }
-@keyframes stuBreathe { 0%,100% { opacity: 1; } 50% { opacity: .62; } }
+/* "Awaiting review" — static muted presentation */
+.stu-breathe { opacity: 1; }
 
 /* QR pass became available */
 .stu-ready { animation: stuReady .55s cubic-bezier(.22,.9,.3,1) both; }

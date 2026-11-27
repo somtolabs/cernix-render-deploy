@@ -284,7 +284,7 @@
             <span class="db-progress-text">{{ $readyCount }} of {{ $readyTotal }} ready</span>
         </div>
     </div>
-    @foreach($readinessSteps as $step)
+    @foreach($readinessSteps as $idx => $step)
         <div class="stu-row" role="listitem">
             <span class="stu-dot {{ $readinessDotClass($step['state']) ?: '' }}" aria-hidden="true"></span>
             <div class="stu-row-body">
@@ -295,37 +295,22 @@
                 @if($step['state'] === 'done')
                     <span class="chip emerald stu-chip-sm">Ready</span>
                 @elseif($step['state'] === 'doing')
-                    <span class="chip amber stu-chip-sm stu-breathe">In review</span>
+                    <span class="chip amber stu-chip-sm">In review</span>
                 @elseif($step['state'] === 'bad')
                     <span class="chip red stu-chip-sm">Action needed</span>
+                    @if($idx === 1)
+                        <a href="{{ route('student.profile') }}" class="btn btn-ghost stu-btn-xs">Resubmit &rarr;</a>
+                    @endif
                 @else
                     <span class="chip neutral stu-chip-sm">Pending</span>
+                    @if($idx === 1)
+                        <a href="{{ route('student.profile') }}" class="btn btn-ghost stu-btn-xs">Go to Profile &rarr;</a>
+                    @endif
                 @endif
             </div>
         </div>
     @endforeach
 </div>
-
-{{-- Verification Notices --}}
-@if($photoRejected)
-    <div class="cx-notice error">
-        <b>Photo verification failed.</b>{{ $student->photo_rejection_reason ? ' ' . $student->photo_rejection_reason : '' }}
-        <a href="{{ route('student.profile') }}">Resubmit photos &rarr;</a>
-    </div>
-@elseif($photoStatus === 'flagged')
-    <div class="cx-notice warn">
-        <b>Profile flagged for review.</b> Your documents are being reviewed manually. QR passes become available once cleared.
-    </div>
-@elseif($photoStatus === 'pending_admin_approval')
-    <div class="cx-notice warn">
-        <b>Photo approval pending.</b> Your selfie is under review. QR passes will be available once approved.
-    </div>
-@elseif($photoStatus !== 'approved')
-    <div class="cx-notice">
-        <b>Identity setup required.</b> Upload your passport selfie and school ID card to access QR exam passes.
-        <a href="{{ route('student.profile') }}">Go to profile &rarr;</a>
-    </div>
-@endif
 
 {{-- ── 4. Next Assessment Featured Card ────────────────────────────────── --}}
 @php $soonAssessment = $nextAssessments->first(); @endphp
@@ -337,6 +322,8 @@
         $typeChip          = match($canonicalSoonType) { 'test' => 'amber', 'makeup' => 'red', default => 'navy' };
         $qrEntry           = $coursePasses->firstWhere('id', $soonAssessment->id ?? null);
         $hasQr             = $qrEntry && $qrEntry->qr_token && in_array($qrEntry->qr_status, ['Generated / Unused', 'Used'], true);
+        $soonIncomplete    = !empty($soonAssessment->register_incomplete);
+        $soonAtt           = $qrEntry?->attendance_record ?? null;
     @endphp
     <section class="stu-card db-next {{ $canAccessQr && $hasQr ? 'stu-ready' : '' }}">
         <div class="stu-card-body">
@@ -345,6 +332,8 @@
                 <div style="display:flex;gap:6px;flex-wrap:wrap">
                     <span class="chip {{ $typeChip }} stu-chip-sm">{{ $typeLabel }}</span>
                     @if($isToday)<span class="chip amber stu-chip-sm">Today</span>@endif
+                    @if($soonAtt && ($soonAtt->status ?? '') === 'submitted')<span class="chip emerald stu-chip-sm">Submitted</span>
+                    @elseif($soonAtt && ($soonAtt->status ?? '') === 'checked_in')<span class="chip amber stu-chip-sm">Checked In</span>@endif
                 </div>
             </div>
             <span class="db-next-code">{{ $soonAssessment->course_code }}</span>
@@ -352,18 +341,34 @@
             <p class="db-next-meta" style="margin:0">
                 {{ \Carbon\Carbon::parse($soonAssessment->exam_date)->format('D, d M Y') }}
                 &middot; {{ substr($soonAssessment->start_time, 0, 5) }}{{ $soonAssessment->end_time ? ' – ' . substr($soonAssessment->end_time, 0, 5) : '' }}
+                @if(!empty($qrEntry?->duration_label)) &middot; {{ $qrEntry->duration_label }} @endif
                 @if($soonAssessment->venue) &middot; {{ $soonAssessment->venue }} @endif
             </p>
             <div class="db-next-foot">
-                @if($canAccessQr && $hasQr)
-                    <span class="chip emerald stu-chip-sm">Pass Ready</span>
-                    <a class="btn btn-primary stu-btn-sm" href="{{ route('student.exam-access-id.course', ['timetable' => $soonAssessment->id]) }}">View QR Pass</a>
-                @elseif($canAccessQr)
-                    <span class="chip neutral stu-chip-sm">No Pass Yet</span>
-                    <a class="btn btn-ghost stu-btn-sm" href="{{ route('student.timetable', ['type' => $canonicalSoonType]) }}">Open {{ $typeLabel }} Schedule</a>
-                @else
-                    <span class="chip neutral stu-chip-sm">Locked</span>
-                @endif
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                    @if($soonIncomplete)
+                        <span class="chip amber stu-chip-sm">Awaiting Register Confirmation</span>
+                    @elseif($canAccessQr && $hasQr)
+                        <span class="chip emerald stu-chip-sm">Pass Ready</span>
+                    @elseif($canAccessQr)
+                        <span class="chip neutral stu-chip-sm">No Pass Yet</span>
+                    @else
+                        <span class="chip neutral stu-chip-sm">Locked</span>
+                    @endif
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    <a class="btn btn-ghost stu-btn-sm" href="{{ route('student.assessments.show', ['timetable' => $soonAssessment->id]) }}">Details</a>
+                    @if($canAccessQr && $hasQr)
+                        <a class="btn btn-primary stu-btn-sm" href="{{ route('student.exam-access-id.course', ['timetable' => $soonAssessment->id]) }}">View QR Pass</a>
+                    @elseif(!$soonIncomplete && $canAccessQr && ($qrEntry?->qr_status ?? '') === 'Not Generated' && !($qrEntry?->payment_required_effective ?? true))
+                        <form method="POST" action="{{ route('student.pass.quick-generate', ['timetable' => $soonAssessment->id]) }}" style="margin:0">
+                            @csrf
+                            <button type="submit" class="btn btn-primary stu-btn-sm">Generate QR</button>
+                        </form>
+                    @elseif(!$soonIncomplete)
+                        <a class="btn btn-ghost stu-btn-sm" href="{{ route('student.timetable', ['type' => $canonicalSoonType]) }}">Open {{ $typeLabel }} Schedule</a>
+                    @endif
+                </div>
             </div>
         </div>
     </section>
@@ -417,20 +422,30 @@
         </div>
         @foreach($group['entries']->take(4) as $entry)
             @php
-                $entryType  = \App\Services\AssessmentTimeService::normalizeType($entry->assessment_type ?? null);
-                $typeLabel2 = match($entryType) { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
-                $typeChip2  = match($entryType) { 'test' => 'amber', 'makeup' => 'red', default => 'navy' };
-                $isToday2   = \Carbon\Carbon::parse($entry->exam_date)->isToday();
+                $isToday2  = \Carbon\Carbon::parse($entry->exam_date)->isToday();
+                $entryQr   = $coursePasses->firstWhere('id', $entry->id ?? null);
             @endphp
             <div class="stu-row is-interactive">
                 <span class="stu-dot {{ $isToday2 ? 'amber' : 'navy' }}" aria-hidden="true"></span>
                 <div class="stu-row-body">
-                    <b>{{ $entry->course_code }} — {{ $entry->course_title ?: 'Untitled course' }}</b>
-                    <span>{{ \Carbon\Carbon::parse($entry->exam_date)->format('D, d M Y') }} &middot; {{ substr($entry->start_time, 0, 5) }}{{ $entry->end_time ? ' – ' . substr($entry->end_time, 0, 5) : '' }}@if($entry->venue) &middot; {{ $entry->venue }} @endif</span>
+                    <b><a href="{{ route('student.assessments.show', ['timetable' => $entry->id]) }}" style="color:inherit;text-decoration:none">{{ $entry->course_code }} — {{ $entry->course_title ?: 'Untitled course' }}</a></b>
+                    <span>{{ \Carbon\Carbon::parse($entry->exam_date)->format('D, d M Y') }} &middot; {{ substr($entry->start_time, 0, 5) }}{{ $entry->end_time ? ' – ' . substr($entry->end_time, 0, 5) : '' }}@if(!empty($entryQr?->duration_label)) &middot; {{ $entryQr->duration_label }}@endif @if($entry->venue) &middot; {{ $entry->venue }} @endif</span>
                 </div>
                 <div class="stu-row-meta">
-                    <span class="chip {{ $typeChip2 }} stu-chip-sm">{{ $typeLabel2 }}</span>
                     @if($isToday2)<span class="chip amber stu-chip-sm">Today</span>@endif
+                    <a class="btn btn-ghost stu-btn-xs" href="{{ route('student.assessments.show', ['timetable' => $entry->id]) }}">Details</a>
+                    @if(!empty($entry->register_incomplete))
+                        <span class="chip amber stu-chip-sm">Awaiting Register</span>
+                    @elseif($canAccessQr && $entryQr)
+                        @if($entryQr->qr_token && in_array($entryQr->qr_status, ['Generated / Unused', 'Used'], true))
+                            <a class="btn btn-ghost stu-btn-xs" href="{{ route('student.exam-access-id.course', ['timetable' => $entry->id]) }}">View QR</a>
+                        @elseif($entryQr->qr_status === 'Not Generated')
+                            <form method="POST" action="{{ route('student.pass.quick-generate', ['timetable' => $entry->id]) }}" style="margin:0;display:inline-flex;align-items:center">
+                                @csrf
+                                <button type="submit" class="btn btn-ghost stu-btn-xs">Generate QR</button>
+                            </form>
+                        @endif
+                    @endif
                 </div>
             </div>
         @endforeach
@@ -438,11 +453,11 @@
 @endforeach
 
 {{-- ── 7. Course QR Access ──────────────────────────────────────────────── --}}
-<div class="stu-card">
-    <div class="stu-card-head">
+<details class="stu-card" {{ empty($typeGroups) ? 'open' : '' }}>
+    <summary class="stu-card-head" style="cursor:pointer;list-style:none">
         <h2>Course QR Access</h2>
-        <span class="stu-count">{{ $coursePasses->count() }} course{{ $coursePasses->count() !== 1 ? 's' : '' }}</span>
-    </div>
+        <span class="stu-count">{{ $coursePasses->count() }} course{{ $coursePasses->count() !== 1 ? 's' : '' }} &middot; View all</span>
+    </summary>
     @forelse($coursePasses as $exam)
         @php
             $passType      = \App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null);
@@ -475,7 +490,9 @@
                     <span class="chip neutral stu-chip-sm">{{ $exam->qr_status }}</span>
                 @endif
                 @if($canAccessQr)
-                    @if($exam->qr_status === 'Not Generated')
+                    @if(!empty($exam->register_incomplete))
+                        <span class="chip amber stu-chip-sm">Awaiting Register</span>
+                    @elseif($exam->qr_status === 'Not Generated')
                         <form method="POST" action="{{ route('student.pass.quick-generate', ['timetable' => $exam->id]) }}" style="margin:0;display:inline-flex;align-items:center;gap:8px">
                             @csrf
                             <button type="submit" class="btn btn-ghost stu-btn-xs">Generate</button>
@@ -503,7 +520,7 @@
             <span>Your courses will appear here once a timetable has been published for your department and level.</span>
         </div>
     @endforelse
-</div>
+</details>
 
 {{-- ── 8. Access Activity (Scans) ────────────────────────────────────────── --}}
 <div class="stu-card">
@@ -530,7 +547,7 @@
             <div class="stu-row is-interactive stu-scan-row">
                 <span class="stu-dot {{ $scanDot }}" aria-hidden="true"></span>
                 <div class="stu-row-body">
-                    <b>{{ $scan->decision === 'DUPLICATE' ? 'Repeated scan recorded' : ($scan->examiner_name ?? $scan->examiner_username ?? 'Examiner not available') }}</b>
+                    <b>{{ !empty($scan->course_code) ? $scan->course_code . ' · ' : '' }}{{ $scan->decision === 'DUPLICATE' ? 'Repeated scan recorded' : ($scan->examiner_name ?? $scan->examiner_username ?? 'Examiner not available') }}</b>
                     <span class="mono">{{ $whenLabel }}</span>
                 </div>
                 <div class="stu-row-meta">
@@ -557,6 +574,21 @@
             <span>Your QR scan history will appear here after your first exam check-in.</span>
         </div>
     @endif
+</div>
+
+{{-- ── 9. Key Gate Instructions Reminder ────────────────────────────────── --}}
+<div class="stu-card">
+    <div class="stu-card-head">
+        <h2>Examination Gate Instructions</h2>
+        <span class="stu-count">Hall Entry</span>
+    </div>
+    <div class="stu-row">
+        <span class="stu-dot navy" aria-hidden="true"></span>
+        <div class="stu-row-body">
+            <b>Arrive 30 minutes prior with your Institutional ID and Course QR Pass</b>
+            <span>Each pass is single-use and verified against the confirmed course roster at the hall entrance.</span>
+        </div>
+    </div>
 </div>
 
 @endsection

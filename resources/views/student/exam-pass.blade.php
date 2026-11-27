@@ -5,40 +5,35 @@
 @section('student-content')
 <style>
     .qr-print-actions {
-        width: min(440px, 100%);
-        margin: 0 auto 18px;
+        width: min(560px, 100%);
+        margin: 0 auto 14px;
         display: flex;
-        justify-content: flex-end;
+        justify-content: space-between;
+        align-items: center;
         gap: 8px;
         flex-wrap: wrap;
     }
     .qr-print-actions .btn {
-        min-height: 42px;
-        padding-inline: 16px;
-        border-radius: 10px;
+        min-height: 38px;
+        padding-inline: 14px;
+        border-radius: 8px;
         font-size: 13px;
     }
-    @media (max-width: 560px) {
-        .qr-print-actions {
-            display: grid;
-            grid-template-columns: 1fr;
-        }
-        .qr-print-actions .btn {
-            width: 100%;
-        }
+    @media (max-width: 520px) {
+        .qr-print-actions { display: grid; grid-template-columns: 1fr; }
+        .qr-print-actions .btn { width: 100%; }
     }
 </style>
 
-<div class="stu-head no-print">
-    <p class="stu-head-eyebrow">Print View</p>
-    <h1>Print Course QR Pass</h1>
-    <p>A high-contrast, clean printable version of your course admission QR pass.</p>
+<div class="no-print" style="width:min(560px,100%);margin:0 auto 10px">
+    <span style="display:block;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-4)">Print Document</span>
+    <h1 style="margin:2px 0 0;font-size:20px;font-weight:700;letter-spacing:-.02em;color:var(--ink)">Printable Course QR Pass</h1>
 </div>
 
 @if($token)
     <div class="qr-print-actions no-print">
+        <a class="btn btn-ghost" href="{{ route('student.exam-access-id.course', ['timetable' => $passExam->id]) }}">&larr; Back to Course QR Pass</a>
         <button type="button" class="btn btn-primary" onclick="window.print()">Print Course QR</button>
-        <a class="btn btn-ghost" href="{{ route('student.exam-access-id.course', ['timetable' => $passExam->id]) }}">Back to Course QR Pass</a>
     </div>
     @include('student.partials.exam-access-id')
 @else

@@ -15,15 +15,24 @@
         display:flex; gap:8px; align-items:center; flex-wrap:wrap;
     }
     .st-search input {
-        flex:1; min-width:220px;
+        flex:1 1 200px; min-width:0; width:100%;
         padding:9px 14px; font-size:13px;
         background:#fff; border:1px solid var(--line); border-radius:10px;
-        color:var(--ink); font-family:'Inter',system-ui,sans-serif;
+        color:var(--ink); font-family:'Inter',system-ui,sans-serif; box-sizing:border-box;
     }
     .st-search input:focus { outline:none; border-color:var(--navy); box-shadow:0 0 0 3px rgba(45,63,85,.08); }
 
     .st-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
     .st-row:last-child { border-bottom:0; }
+    .st-kv { display:flex; justify-content:space-between; align-items:baseline; gap:8px 14px; padding:11px 18px; border-bottom:1px solid var(--line); font-size:13px; flex-wrap:wrap; }
+    .st-scan-row { display:grid; grid-template-columns:8px minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
+    @media (max-width:560px) {
+        .st-row { grid-template-columns:auto minmax(0,1fr); }
+        .st-row > :last-child { grid-column:1 / -1; justify-self:start; }
+        .st-scan-row { grid-template-columns:8px minmax(0,1fr); }
+        .st-scan-meta { grid-column:2; text-align:left !important; margin-top:4px; }
+        .st-kv-value { text-align:left !important; }
+    }
     .st-mono {
         width:36px; height:36px; flex:0 0 36px;
         display:grid; place-items:center;
@@ -35,7 +44,6 @@
     .st-row-body span { display:block; font-size:11px; color:var(--ink-3); margin-top:2px; }
     .st-row-body .mono { font-family:'JetBrains Mono', monospace; color:var(--navy); font-weight:600; }
 
-    .st-kv { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:11px 18px; border-bottom:1px solid var(--line); font-size:13px; }
     .st-kv:last-child { border-bottom:0; }
     .st-kv-label { color:var(--ink-3); font-weight:600; }
     .st-kv-value { color:var(--ink); font-weight:600; text-align:right; overflow-wrap:anywhere; }
@@ -55,7 +63,6 @@
         .st-stat-cell:nth-child(1), .st-stat-cell:nth-child(2) { border-bottom:1px solid var(--line); }
     }
 
-    .st-scan-row { display:grid; grid-template-columns:8px minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
     .st-scan-row:last-child { border-bottom:0; }
     .st-scan-dot { width:8px; height:8px; border-radius:50%; background:var(--emerald); }
     .st-scan-dot.amber { background:var(--amber); }
@@ -193,6 +200,36 @@
         <div class="st-stat-cell"><span>Rejected</span><b class="{{ ($counts['REJECTED'] ?? 0) > 0 ? 'bad' : '' }}">{{ number_format($counts['REJECTED'] ?? 0) }}</b></div>
         <div class="st-stat-cell"><span>Repeated</span><b class="{{ ($counts['DUPLICATE'] ?? 0) > 0 ? 'warn' : '' }}">{{ number_format($counts['DUPLICATE'] ?? 0) }}</b></div>
     </div>
+</div>
+
+{{-- Attendance Participation --}}
+@php $attendances = $trace['attendances'] ?? collect(); @endphp
+<div class="st-group">
+    <div class="st-group-head">
+        <h2>Attendance Records</h2>
+        <span>{{ $attendances->count() }} session record{{ $attendances->count() !== 1 ? 's' : '' }}</span>
+    </div>
+    @forelse($attendances as $att)
+        @php
+            $aDot = $att->status === 'submitted' ? '' : ($att->status === 'flagged' ? 'red' : 'amber');
+            $aLbl = ucfirst(str_replace('_', ' ', $att->status));
+        @endphp
+        <div class="st-scan-row">
+            <span class="st-scan-dot {{ $aDot }}"></span>
+            <div class="st-scan-body">
+                <b>{{ $att->course_code ?? 'Assessment' }} &middot; {{ $aLbl }}@if(($att->checkin_method ?? '') === 'assisted') (Assisted)@endif</b>
+                <span>
+                    @if($att->checked_in_at)In {{ \Illuminate\Support\Carbon::parse($att->checked_in_at)->format('d M, H:i') }}@if(!empty($att->entry_examiner_name)) ({{ $att->entry_examiner_name }})@endif @endif
+                    @if($att->submitted_at) &middot; Submitted {{ \Illuminate\Support\Carbon::parse($att->submitted_at)->format('H:i') }}@if(!empty($att->exit_examiner_name)) ({{ $att->exit_examiner_name }})@endif @endif
+                </span>
+            </div>
+            <div class="st-scan-meta">
+                <a href="{{ route('admin.attendance', ['q' => $selected->matric_no]) }}">In Attendance &rarr;</a>
+            </div>
+        </div>
+    @empty
+        <div class="st-empty">No attendance records recorded for this student yet.</div>
+    @endforelse
 </div>
 
 {{-- Scan timeline --}}

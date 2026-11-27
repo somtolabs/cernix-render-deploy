@@ -234,9 +234,12 @@
                                 $cTypeLabel = match($cType) { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
                                 $cTypeChip  = match($cType) { 'test' => 'amber', 'makeup' => 'red', default => 'navy' };
                             @endphp
-                            <label class="gp-choice">
+                            @php $isIncomplete = !empty($exam->register_incomplete); @endphp
+                            <label class="gp-choice" style="{{ $isIncomplete ? 'opacity:.65;cursor:not-allowed' : '' }}">
                                 <input type="radio" name="timetable_id" value="{{ $exam->id }}"
-                                    @checked((string) old('timetable_id', $nextExam?->id) === (string) $exam->id) required>
+                                    data-payment-required="{{ ($exam->payment_required_effective ?? true) ? '1' : '0' }}"
+                                    @disabled($isIncomplete)
+                                    @checked(!$isIncomplete && (string) old('timetable_id', $nextExam?->id) === (string) $exam->id) required>
                                 <div>
                                     <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                                         <span class="gp-choice-code">{{ $exam->course_code }}</span>
@@ -244,7 +247,11 @@
                                     </div>
                                     <span class="gp-choice-title">{{ $exam->course_title ?: 'Course title not assigned yet' }}</span>
                                     <span class="gp-choice-detail">{{ \Illuminate\Support\Carbon::parse($exam->exam_date)->format('D, d M Y') }} · {{ substr($exam->start_time, 0, 5) }}{{ $exam->end_time ? ' – ' . substr($exam->end_time, 0, 5) : '' }} · {{ $exam->venue ?: 'Hall not assigned yet' }}</span>
-                                    <span class="gp-choice-badge">{{ $exam->payment_label ?? 'Payment required' }} · QR not generated</span>
+                                    @if($isIncomplete)
+                                        <span class="gp-choice-badge">Awaiting register confirmation by admin</span>
+                                    @else
+                                        <span class="gp-choice-badge">{{ $exam->payment_label ?? 'Payment required' }} · QR not generated</span>
+                                    @endif
                                 </div>
                             </label>
                         @endforeach
@@ -334,6 +341,8 @@
                             @if($exam->qr_token && in_array($exam->qr_status, ['Generated / Unused', 'Used'], true))
                                 <a class="btn btn-primary" style="min-height:40px;padding:0 16px;font-size:13px" href="{{ route('student.exam-access-id.course', ['timetable' => $exam->id]) }}">View Course QR</a>
                                 <a class="btn btn-ghost" style="min-height:40px;padding:0 14px;font-size:13px" href="{{ route('student.exam-pass.course', ['timetable' => $exam->id]) }}">Print</a>
+                            @elseif(!empty($exam->register_incomplete))
+                                <span class="chip amber" style="font-size:11px;padding:4px 10px">Awaiting Register Confirmation</span>
                             @elseif($exam->qr_status === 'Not Generated')
                                 <form method="POST" action="{{ route('student.generate-exam-pass.store') }}">
                                     @csrf
@@ -358,6 +367,30 @@
         var lbl  = document.getElementById('gpBtnLabel');
         var dots = document.getElementById('gpBtnLoading');
         if (!form || !btn) return;
+
+        var rrrInput = document.getElementById('rrr_number');
+        var rrrWrap  = rrrInput && rrrInput.closest('.cx-field, div');
+        var radios   = Array.prototype.slice.call(form.querySelectorAll('input[name="timetable_id"]'));
+        var enabledRadios = radios.filter(function (r) { return !r.disabled; });
+        if (enabledRadios.length > 0 && !enabledRadios.some(function (r) { return r.checked; })) {
+            enabledRadios[0].checked = true;
+        }
+        if (enabledRadios.length === 0) {
+            btn.disabled = true;
+            if (lbl) lbl.textContent = 'Awaiting Register Confirmation';
+        }
+        function syncRrrVisibility() {
+            if (!rrrWrap) return;
+            var checked = form.querySelector('input[name="timetable_id"]:checked');
+            var reqPay = checked ? checked.getAttribute('data-payment-required') !== '0' : true;
+            rrrWrap.style.display = reqPay ? '' : 'none';
+            if (rrrInput) rrrInput.disabled = !reqPay;
+        }
+        radios.forEach(function (r) {
+            r.addEventListener('change', syncRrrVisibility);
+        });
+        syncRrrVisibility();
+
         form.addEventListener('submit', function () {
             btn.setAttribute('data-loading', '1');
             btn.disabled = true;

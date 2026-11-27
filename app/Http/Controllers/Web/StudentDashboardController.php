@@ -234,6 +234,39 @@ class StudentDashboardController extends Controller
         ]));
     }
 
+    public function assessmentShow(Request $request, int $timetable)
+    {
+        $payload = $this->dashboardPayload($request, true, $timetable);
+        if ($payload instanceof RedirectResponse) {
+            return $payload;
+        }
+
+        $exam = $payload['coursePasses']->firstWhere('id', $timetable);
+        abort_unless($exam, 404);
+
+        $canonicalType = \App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null);
+        $activeKey = match ($canonicalType) {
+            'test'   => 'tests',
+            'makeup' => 'makeup',
+            default  => 'exams',
+        };
+
+        $examScans = $exam->qr_token
+            ? DB::table('verification_logs')
+                ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
+                ->where('verification_logs.token_id', $exam->qr_token->token_id)
+                ->select('verification_logs.*', 'examiners.full_name as examiner_name', 'examiners.username as examiner_username')
+                ->orderByDesc('verification_logs.timestamp')
+                ->get()
+            : collect();
+
+        return view('student.assessment-show', array_merge($payload, [
+            'activePortal' => $activeKey,
+            'exam'         => $exam,
+            'examScans'    => $examScans,
+        ]));
+    }
+
     public function payment(Request $request)
     {
         return $this->portalView($request, 'student.payment', 'payment');
@@ -620,32 +653,53 @@ class StudentDashboardController extends Controller
                     ->all();
             }
 
-            $timetableEntries = DB::table('timetables')
-                ->where('exam_session_id', $sessionId)
-                ->where('status', '!=', 'cancelled')
-                ->where(function ($q) use ($student, $enrolledTimetableIds) {
+            $hasRegisterStatusCol = Schema::hasColumn('timetables', 'register_status');
+            $hasExaminations      = Schema::hasTable('examinations') && Schema::hasColumn('timetables', 'examination_id');
+
+            $rawTimetables = DB::table('timetables')
+                ->when($hasExaminations, fn ($q) => $q->leftJoin('examinations', 'timetables.examination_id', '=', 'examinations.id'))
+                ->where('timetables.exam_session_id', $sessionId)
+                ->where('timetables.status', '!=', 'cancelled')
+                ->where(function ($q) use ($student, $enrolledTimetableIds, $hasRegisterStatusCol) {
                     if (! empty($enrolledTimetableIds)) {
-                        $q->whereIn('id', $enrolledTimetableIds);
+                        $q->whereIn('timetables.id', $enrolledTimetableIds);
                     }
-                    $q->orWhere(function ($cohortQuery) use ($student) {
-                        $cohortQuery->where('department_id', $student->department_id)
-                            ->where('level', (string) ($student->level ?? ''))
-                            ->where(function ($sub) {
-                                $sub->where('register_status', '!=', 'confirmed')
-                                    ->orWhereNull('register_status');
+                    $q->orWhere(function ($cohortQuery) use ($student, $hasRegisterStatusCol) {
+                        $cohortQuery->where('timetables.department_id', $student->department_id)
+                            ->where('timetables.level', (string) ($student->level ?? ''));
+
+                        if ($hasRegisterStatusCol) {
+                            $cohortQuery->where(function ($sub) {
+                                $sub->where('timetables.register_status', '!=', 'confirmed')
+                                    ->orWhereNull('timetables.register_status');
                             });
+                        }
                     });
                 })
-                ->orderBy('exam_date')
-                ->orderBy('start_time')
-                ->get()
-                ->map(function ($exam) {
+                ->select(
+                    'timetables.*',
+                    ...($hasExaminations ? ['examinations.title as examination_title', 'examinations.reference_code as examination_reference'] : [])
+                )
+                ->orderBy('timetables.exam_date')
+                ->orderBy('timetables.start_time')
+                ->get();
+
+            $rosterCountsByTimetable = ($hasRosterTable && $rawTimetables->isNotEmpty())
+                ? DB::table('timetable_students')
+                    ->whereIn('timetable_id', $rawTimetables->pluck('id')->all())
+                    ->selectRaw('timetable_id, COUNT(*) as cnt')
+                    ->groupBy('timetable_id')
+                    ->pluck('cnt', 'timetable_id')
+                : collect();
+
+            $timetableEntries = $rawTimetables
+                ->map(function ($exam) use ($hasRegisterStatusCol, $hasRosterTable, $rosterCountsByTimetable) {
                     $exam->canonical_type = \App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null);
 
-                    $hasRegisterStatusCol = Schema::hasColumn('timetables', 'register_status');
                     $isConfirmed = $hasRegisterStatusCol ? ($exam->register_status === 'confirmed') : false;
+                    $hasRoster   = $hasRosterTable ? ((int) $rosterCountsByTimetable->get($exam->id, 0) > 0) : false;
 
-                    if (! $isConfirmed) {
+                    if (! $isConfirmed || ! $hasRoster) {
                         $exam->display_status = 'Register Incomplete';
                         $exam->register_incomplete = true;
                     } else {
@@ -675,7 +729,15 @@ class StudentDashboardController extends Controller
             ->filter(fn ($candidate) => data_get($candidate, 'timetable_id') !== null)
             ->groupBy(fn ($candidate) => (int) $candidate->timetable_id)
             ->map(fn ($group) => $group->first());
-        $coursePasses = $timetableEntries->map(function ($exam) use ($tokensByTimetable) {
+        $attendanceByTimetable = Schema::hasTable('attendance_records')
+            ? DB::table('attendance_records')
+                ->where('matric_no', $student->matric_no)
+                ->where('session_id', $sessionId)
+                ->get()
+                ->keyBy(fn ($r) => (int) $r->timetable_id)
+            : collect();
+
+        $coursePasses = $timetableEntries->map(function ($exam) use ($tokensByTimetable, $attendanceByTimetable) {
             $exam->qr_token = $tokensByTimetable->get((int) $exam->id);
             $exam->qr_status = match (strtoupper((string) ($exam->qr_token->status ?? ''))) {
                 'UNUSED' => 'Generated / Unused',
@@ -685,6 +747,22 @@ class StudentDashboardController extends Controller
             };
             $exam->payment_required_effective = $this->examRequiresPayment($exam);
             $exam->payment_label = $exam->payment_required_effective ? 'Payment required' : 'Payment not required';
+            $exam->attendance_record = $attendanceByTimetable->get((int) $exam->id);
+            $exam->duration_label = null;
+            if (!empty($exam->start_time) && !empty($exam->end_time)) {
+                try {
+                    $sT = Carbon::parse('2000-01-01 ' . $exam->start_time);
+                    $eT = Carbon::parse('2000-01-01 ' . $exam->end_time);
+                    if ($eT->greaterThan($sT)) {
+                        $mins = $sT->diffInMinutes($eT);
+                        $h = intdiv($mins, 60);
+                        $m = $mins % 60;
+                        $exam->duration_label = ($h > 0 ? $h . 'h' : '') . ($m > 0 ? ($h > 0 ? ' ' : '') . $m . 'm' : '');
+                    }
+                } catch (\Throwable) {
+                    $exam->duration_label = null;
+                }
+            }
 
             return $exam;
         });
@@ -708,12 +786,20 @@ class StudentDashboardController extends Controller
 
         $scanHistory = collect();
         if ($qrToken) {
+            $hasScanTtCol = Schema::hasColumn('qr_tokens', 'timetable_id') && Schema::hasTable('timetables');
             $scanHistory = DB::table('verification_logs')
                 ->join('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
                 ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
+                ->when($hasScanTtCol, fn ($q) => $q->leftJoin('timetables', 'qr_tokens.timetable_id', '=', 'timetables.id'))
                 ->where('qr_tokens.student_id', $student->matric_no)
                 ->where('qr_tokens.session_id', $sessionId)
-                ->select('verification_logs.*', 'examiners.full_name as examiner_name', 'examiners.username as examiner_username')
+                ->select(
+                    'verification_logs.*',
+                    'examiners.full_name as examiner_name',
+                    'examiners.username as examiner_username',
+                    $hasScanTtCol ? 'timetables.course_code' : DB::raw('NULL as course_code'),
+                    $hasScanTtCol ? 'qr_tokens.timetable_id' : DB::raw('NULL as timetable_id')
+                )
                 ->orderByDesc('verification_logs.timestamp')
                 ->limit(10)
                 ->get();
@@ -748,6 +834,7 @@ class StudentDashboardController extends Controller
             'testsCount' => $testEntries->count(),
             'makeupsCount' => $makeupEntries->count(),
             'coursePasses' => $coursePasses,
+            'attendanceRecords' => $attendanceByTimetable,
             'nextExam' => $nextExam,
             'passExam' => $passExam,
             'statusSummary' => $statusSummary,
@@ -776,22 +863,7 @@ class StudentDashboardController extends Controller
 
     private function examRequiresPayment(object $exam): bool
     {
-        // Tests and make-ups never require payment regardless of per-row overrides or global settings
-        $type = \App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null);
-        if ($type === 'test' || $type === 'makeup') {
-            return false;
-        }
-
-        // Per-row override takes precedence for exams when the feature is enabled
-        if (
-            $this->settingBoolean('allow_payment_not_required_exams', true)
-            && Schema::hasColumn('timetables', 'payment_required')
-            && $exam->payment_required !== null
-        ) {
-            return (bool) $exam->payment_required;
-        }
-
-        return $this->settingBoolean('default_exam_payment_required', true);
+        return \App\Services\AssessmentTimeService::requiresPayment($exam);
     }
 
     private function settingBoolean(string $key, bool $default): bool

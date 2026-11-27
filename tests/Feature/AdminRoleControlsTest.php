@@ -171,7 +171,77 @@ class AdminRoleControlsTest extends TestCase
         ])->get(route('admin.settings'))
             ->assertOk()
             ->assertSee('Save Fee Mapping')
-            ->assertSee('Save Demo Mode');
+            ->assertSee('Save Demo Mode')
+            ->assertSee('Danger Zone');
+    }
+
+    public function test_super_admin_and_admin_dashboards_and_settings_respect_role_boundaries(): void
+    {
+        $super = DB::table('examiners')->where('username', 'superadmin')->first();
+        $admin = DB::table('examiners')->where('username', 'admin1')->first();
+
+        $deptId = DB::table('departments')->value('dept_id');
+        $sessionId = DB::table('exam_sessions')->where('is_active', true)->value('session_id');
+        DB::table('timetables')->insert([
+            'exam_session_id' => $sessionId,
+            'department_id'   => $deptId,
+            'level'           => '400',
+            'course_code'     => 'CSC499',
+            'course_title'    => 'Unconfirmed Capstone Course',
+            'exam_date'       => now()->addDay()->toDateString(),
+            'start_time'      => '09:00:00',
+            'end_time'        => '11:00:00',
+            'venue'           => 'Room 101',
+            'assessment_type' => 'exam',
+            'status'          => 'scheduled',
+            'register_status' => 'incomplete',
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        $superDash = $this->withSession([
+            'examiner_id' => $super->examiner_id,
+            'examiner_username' => $super->username,
+            'examiner_name' => $super->full_name,
+            'examiner_role' => $super->role,
+        ])->get(route('admin.dashboard'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('System &amp; Session Snapshot', $superDash);
+        $this->assertStringContainsString('Registers Awaiting Confirmation', $superDash);
+        $this->assertStringContainsString('CSC499', $superDash);
+        $this->assertStringContainsString('Attendance Hierarchy', $superDash);
+        $this->assertStringContainsString('Audit Trail', $superDash);
+
+        $adminDash = $this->withSession([
+            'examiner_id' => $admin->examiner_id,
+            'examiner_username' => $admin->username,
+            'examiner_name' => $admin->full_name,
+            'examiner_role' => $admin->role,
+        ])->get(route('admin.dashboard'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('Operations &amp; Attendance Snapshot', $adminDash);
+        $this->assertStringContainsString('Registers Awaiting Confirmation', $adminDash);
+        $this->assertStringContainsString('Recent Scan Activity', $adminDash);
+        $this->assertStringContainsString('Exam Sessions Overview', $adminDash);
+        $this->assertStringNotContainsString('Recent System Activity', $adminDash);
+
+        $adminSettings = $this->withSession([
+            'examiner_id' => $admin->examiner_id,
+            'examiner_username' => $admin->username,
+            'examiner_name' => $admin->full_name,
+            'examiner_role' => $admin->role,
+        ])->get(route('admin.settings'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('No editable settings are available for this role', $adminSettings);
+        $this->assertStringNotContainsString('Save Fee Mapping', $adminSettings);
+        $this->assertStringNotContainsString('Save Demo Mode', $adminSettings);
+        $this->assertStringNotContainsString('Danger Zone', $adminSettings);
     }
 
     public function test_only_super_admin_can_update_system_branding(): void

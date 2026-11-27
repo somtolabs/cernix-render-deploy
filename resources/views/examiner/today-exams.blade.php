@@ -365,6 +365,11 @@
                         </div>
                     @endif
                     <div class="te-course-code">{{ $exam->course_code }} &mdash; {{ $exam->course_title }}</div>
+                    @if(!empty($exam->examination_title))
+                        <div style="font-size:11.5px;font-weight:700;color:var(--navy);margin-top:2px">
+                            Examination: {{ $exam->examination_title }}@if(!empty($exam->examination_reference)) ({{ $exam->examination_reference }})@endif
+                        </div>
+                    @endif
                     <div class="te-course-meta">
                         <span class="te-meta-item">
                             <b>{{ $exam->dept_name ?? 'Dept not assigned' }}</b>
@@ -395,6 +400,7 @@
                             {{ $exam->time_status?->badge_label ?? 'Session Unavailable' }}
                         </button>
                     @endif
+                    <a class="ex-action secondary" href="{{ route('examiner.assessments.show', $exam->id) }}">Workspace &rarr;</a>
                     @php $scanCount = (int) (($scanCountsByTimetable ?? collect())->get($exam->id, 0)); @endphp
                     @if($scanCount > 0)
                         <a class="ex-action secondary" href="{{ route('examiner.assessments.export', ['timetableId' => $exam->id]) }}">Export Report</a>
@@ -403,13 +409,13 @@
                     @endif
                     @if(isset($exam->time_status))
                         <span class="ex-badge" style="font-size:11px;font-weight:700;
-                            @if($exam->time_status->isEarlyScanning()) background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;
-                            @elseif($exam->time_status->isInProgress()) background:#dcfce7;color:#15803d;border:1px solid #bbf7d0;
-                            @elseif($exam->time_status->isLateScanning()) background:#fef3c7;color:#b45309;border:1px solid #fde68a;
-                            @elseif($exam->time_status->isUpcoming()) background:#f1f5f9;color:#475569;border:1px solid #e2e8f0;
-                            @elseif($exam->time_status->isEnded()) background:#f8fafc;color:#64748b;border:1px solid #cbd5e1;
-                            @elseif($exam->time_status->isInvalidSchedule()) background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;
-                            @else background:#f1f5f9;color:#475569; @endif">
+                            @if($exam->time_status->isEarlyScanning()) background:rgba(51,71,95,.1);color:var(--navy);border:1px solid rgba(51,71,95,.22);
+                            @elseif($exam->time_status->isInProgress()) background:rgba(85,117,101,.14);color:var(--emerald);border:1px solid rgba(85,117,101,.28);
+                            @elseif($exam->time_status->isLateScanning()) background:rgba(166,118,59,.14);color:var(--amber);border:1px solid rgba(166,118,59,.28);
+                            @elseif($exam->time_status->isUpcoming()) background:var(--bg-2);color:var(--ink-3);border:1px solid var(--line);
+                            @elseif($exam->time_status->isEnded()) background:var(--bg-2);color:var(--ink-3);border:1px solid var(--line);
+                            @elseif($exam->time_status->isInvalidSchedule()) background:rgba(138,91,91,.12);color:var(--red);border:1px solid rgba(138,91,91,.28);
+                            @else background:var(--bg-2);color:var(--ink-3); @endif">
                             {{ $exam->time_status->badge_label }}
                         </span>
                     @endif

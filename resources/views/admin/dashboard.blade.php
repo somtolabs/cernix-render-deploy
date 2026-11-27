@@ -7,8 +7,11 @@
     $isSuperAdmin = $permissions['is_super_admin'] ?? false;
     $roleLabel    = \Illuminate\Support\Str::headline(strtolower((string) $currentRole));
     $nextExam     = $todaysExams->first();
-    $pendingPhotoCount  = $metrics['pending_photo_approvals'] ?? 0;
-    $noRosterYet        = ($metrics['official_students'] ?? 0) === 0;
+    $pendingPhotoCount       = $metrics['pending_photo_approvals'] ?? 0;
+    $pendingChangeCount      = $metrics['pending_photo_change_requests'] ?? 0;
+    $unconfirmedRegCount     = $metrics['unconfirmed_registers'] ?? 0;
+    $missingEndTimeCount     = $metrics['missing_end_times'] ?? 0;
+    $noRosterYet             = ($metrics['official_students'] ?? 0) === 0;
     $dupScans    = $riskMetrics['duplicate_scans']    ?? 0;
     $rejScans    = $riskMetrics['rejected_scans']     ?? 0;
     $inactExam   = $riskMetrics['inactive_examiners'] ?? 0;
@@ -21,20 +24,65 @@
     $todayExamCount   = $metrics['today_exams'] ?? 0;
     $registeredStudents = $metrics['students'] ?? 0;
 
+    $attCheckedIn = $attendanceOverview['checked_in'] ?? 0;
+    $attSubmitted = $attendanceOverview['submitted']  ?? 0;
+    $attFlagged   = $attendanceOverview['flagged']    ?? 0;
+
     $intelSource       = $intelligenceReport['source_label']             ?? 'Live System Summary';
     $intelTotalScans   = $intelligenceReport['total_scans']              ?? 0;
     $intelDuplicate    = $intelligenceReport['duplicate_count']          ?? 0;
     $intelNotSubmitted = $intelligenceReport['checked_in_not_submitted'] ?? 0;
 
-    /* ── Attention items: things requiring admin action now ── */
+    /* ── Attention items: prioritized operational actions ── */
     $attentionItems = [];
+    if (!$activeSession) {
+        $attentionItems[] = [
+            'severity' => 'red',
+            'title'    => 'No active examination session selected',
+            'detail'   => 'Students cannot register or generate QR passes until an active session is enabled.',
+            'route'    => route($isSuperAdmin ? 'admin.settings' : 'admin.exam-sessions'),
+            'cta'      => $isSuperAdmin ? 'Configure Session' : 'View Sessions',
+        ];
+    }
+    if ($unconfirmedRegCount > 0) {
+        $firstUnconf = ($unconfirmedAssessments ?? collect())->first();
+        $firstType   = $firstUnconf ? \App\Services\AssessmentTimeService::normalizeType($firstUnconf->assessment_type ?? null) : 'exam';
+        $unconfUrl   = $firstUnconf
+            ? route('admin.timetable', ['type' => $firstType, 'edit' => $firstUnconf->id]) . '#roster-panel'
+            : route('admin.timetable', ['type' => 'exam']);
+        $attentionItems[] = [
+            'severity' => 'amber',
+            'title'    => number_format($unconfirmedRegCount) . ' assessment register' . ($unconfirmedRegCount === 1 ? '' : 's') . ' awaiting confirmation',
+            'detail'   => 'Candidate rosters remain locked for students until reviewed and confirmed.',
+            'route'    => $unconfUrl,
+            'cta'      => 'Confirm Roster',
+        ];
+    }
+    if ($missingEndTimeCount > 0) {
+        $attentionItems[] = [
+            'severity' => 'red',
+            'title'    => number_format($missingEndTimeCount) . ' scheduled assessment' . ($missingEndTimeCount === 1 ? '' : 's') . ' missing end time',
+            'detail'   => 'Mandatory end times are required before invigilation windows can open.',
+            'route'    => route('admin.timetable', ['type' => 'exam']),
+            'cta'      => 'Fix Schedule',
+        ];
+    }
     if ($pendingPhotoCount > 0) {
         $attentionItems[] = [
             'severity' => $pendingPhotoCount > 30 ? 'red' : 'amber',
             'title'    => number_format($pendingPhotoCount) . ' photo' . ($pendingPhotoCount === 1 ? '' : 's') . ' awaiting approval',
-            'detail'   => 'Students cannot generate QR passes until reviewed.',
+            'detail'   => 'Students cannot generate QR passes until identity photos are reviewed.',
             'route'    => route('admin.photo-approvals'),
             'cta'      => 'Review Photos',
+        ];
+    }
+    if ($pendingChangeCount > 0) {
+        $attentionItems[] = [
+            'severity' => 'amber',
+            'title'    => number_format($pendingChangeCount) . ' profile photo change request' . ($pendingChangeCount === 1 ? '' : 's'),
+            'detail'   => 'Students requested updates to approved profile photographs.',
+            'route'    => route('admin.profile-photo-change-requests'),
+            'cta'      => 'Inspect Requests',
         ];
     }
     if ($noRosterYet) {
@@ -49,19 +97,19 @@
     if ($intelNotSubmitted > 0) {
         $attentionItems[] = [
             'severity' => 'red',
-            'title'    => number_format($intelNotSubmitted) . ' student' . ($intelNotSubmitted === 1 ? '' : 's') . ' checked in but not submitted',
-            'detail'   => 'These students entered the exam hall but paper hand-in was not confirmed.',
+            'title'    => number_format($intelNotSubmitted) . ' student' . ($intelNotSubmitted === 1 ? '' : 's') . ' checked in without submission confirmation',
+            'detail'   => 'Follow up with hall invigilators in the Attendance Hierarchy.',
             'route'    => route('admin.attendance'),
-            'cta'      => 'View Attendance',
+            'cta'      => 'Attendance Hierarchy',
         ];
     }
-    if ($dupScans > 10) {
+    if ($dupScans > ($isSuperAdmin ? 0 : 10)) {
         $attentionItems[] = [
             'severity' => 'red',
-            'title'    => number_format($dupScans) . ' duplicate QR scan attempts',
-            'detail'   => 'Repeated scans may indicate exam pass sharing or scanner error.',
-            'route'    => route('admin.intelligence'),
-            'cta'      => 'Risk Intelligence',
+            'title'    => number_format($dupScans) . ' duplicate QR scan attempt' . ($dupScans === 1 ? '' : 's'),
+            'detail'   => 'Repeated scans may indicate exam pass sharing or scanner double-capture.',
+            'route'    => route($isSuperAdmin ? 'admin.intelligence' : 'admin.scan-logs'),
+            'cta'      => $isSuperAdmin ? 'Risk Intelligence' : 'Scan Logs',
         ];
     }
 
@@ -81,10 +129,11 @@
     .db-head p { margin:6px 0 0; color:var(--ink-3); font-size:13px; line-height:1.55; max-width:600px; }
     .db-role { display:inline-flex; padding:5px 10px; border-radius:999px; border:1px solid var(--line); background:#fff; color:var(--navy); font-size:11px; font-weight:900; letter-spacing:.08em; text-transform:uppercase; white-space:nowrap; }
 
-    .db-layout { display:grid; gap:20px; }
+    .db-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; }
+    .db-main, .db-sidebar { min-width:0; display:grid; gap:16px; }
     @media (min-width:960px) {
         .db-layout { grid-template-columns:minmax(0,1fr) 280px; align-items:start; }
-        .db-main { grid-column:1; }
+        .db-main { grid-column:1; display:block; }
         .db-sidebar { grid-column:2; display:grid; gap:16px; }
     }
 
@@ -95,6 +144,13 @@
     .db-attention-head b { font-size:13px; font-weight:900; color:var(--ink); }
     .db-attention-item { display:grid; grid-template-columns:8px minmax(0,1fr) auto; gap:12px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
     .db-attention-item:last-child { border-bottom:0; }
+    @media (max-width:520px) {
+        .db-attention-item { grid-template-columns:8px minmax(0,1fr); padding:12px 14px; }
+        .db-attention-item > a { grid-column:2; justify-self:start; }
+        .db-exam-item { flex-wrap:wrap; padding:11px 14px; }
+        .db-group-head { padding:12px 14px; gap:8px; flex-wrap:wrap; }
+        .db-stat-trio-item, .db-summary-block, .db-risk-item, .db-activity-item { padding-left:14px; padding-right:14px; }
+    }
     .db-attention-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
     .db-attention-dot.red { background:var(--red); }
     .db-attention-dot.amber { background:var(--amber); }
@@ -173,7 +229,7 @@
     .db-shortcut:last-child { border-bottom:0; }
     .db-shortcut:hover { background:rgba(51,71,95,.04); color:var(--navy); }
     .db-shortcut-badge { min-width:20px; height:20px; padding:0 6px; border-radius:999px; background:rgba(138,117,85,.12); color:var(--amber); font-size:10px; font-weight:900; display:inline-flex; align-items:center; justify-content:center; }
-    .db-shortcut-badge.red { background:rgba(220,38,38,.12); color:var(--red); }
+    .db-shortcut-badge.red { background:rgba(138,91,91,.12); color:var(--red); }
     .db-readiness { }
     .db-readiness-item { display:flex; gap:8px; align-items:center; padding:8px 16px; border-bottom:1px solid var(--line); font-size:12px; }
     .db-readiness-item:last-child { border-bottom:0; }
@@ -221,6 +277,51 @@
                     <span>{{ $item['detail'] }}</span>
                 </div>
                 <a class="admin-action ghost" href="{{ $item['route'] }}" style="font-size:12px;min-height:32px;padding:0 10px;flex-shrink:0">{{ $item['cta'] }}</a>
+            </div>
+        @endforeach
+    </div>
+    @endif
+
+    {{-- ── Operational Snapshot Strip (Role-Differentiated) ── --}}
+    <div class="db-group">
+        <div class="db-group-head">
+            <h2>{{ $isSuperAdmin ? 'System & Session Snapshot' : 'Operations & Attendance Snapshot' }}</h2>
+            <span>{{ $activeSession ? $activeSession->semester . ' · ' . $activeSession->academic_year : 'No active session' }}</span>
+        </div>
+        <div class="db-stat-trio">
+            <a class="db-stat-trio-item" href="{{ route('admin.timetable', ['type' => 'exam']) }}" style="text-decoration:none;color:inherit">
+                <div class="db-stat-trio-number {{ $unconfirmedRegCount > 0 ? 'warn' : 'ok' }}">{{ number_format($unconfirmedRegCount) }}</div>
+                <div class="db-stat-trio-label">Unconfirmed Registers</div>
+                <div class="db-stat-trio-context">Schedules requiring roster approval</div>
+            </a>
+            <a class="db-stat-trio-item" href="{{ route('admin.attendance') }}" style="text-decoration:none;color:inherit">
+                <div class="db-stat-trio-number ok">{{ number_format($attCheckedIn + $attSubmitted) }}</div>
+                <div class="db-stat-trio-label">Attendance Recorded</div>
+                <div class="db-stat-trio-context">{{ number_format($attSubmitted) }} submitted &middot; {{ number_format($attCheckedIn) }} active</div>
+            </a>
+            <a class="db-stat-trio-item" href="{{ route('admin.photo-approvals') }}" style="text-decoration:none;color:inherit">
+                <div class="db-stat-trio-number {{ ($pendingPhotoCount + $pendingChangeCount) > 0 ? 'warn' : 'ok' }}">{{ number_format($pendingPhotoCount + $pendingChangeCount) }}</div>
+                <div class="db-stat-trio-label">Identity Review Queue</div>
+                <div class="db-stat-trio-context">{{ number_format($pendingPhotoCount) }} submissions &middot; {{ number_format($pendingChangeCount) }} change requests</div>
+            </a>
+        </div>
+    </div>
+
+    @if(($unconfirmedAssessments ?? collect())->isNotEmpty())
+    <div class="db-group">
+        <div class="db-group-head">
+            <h2>Registers Awaiting Confirmation</h2>
+            <a href="{{ route('admin.timetable', ['type' => 'exam']) }}">All Assessments</a>
+        </div>
+        @foreach($unconfirmedAssessments as $ua)
+            @php $uaType = \App\Services\AssessmentTimeService::normalizeType($ua->assessment_type ?? null); @endphp
+            <div class="db-exam-item">
+                <div class="db-exam-badge">{{ strtoupper($uaType === 'makeup' ? 'MKP' : ($uaType === 'test' ? 'TST' : 'EXM')) }}</div>
+                <div class="db-exam-text">
+                    <b>{{ $ua->course_code }} &mdash; {{ $ua->course_title ?: 'Untitled course' }}</b>
+                    <span>{{ $ua->dept_name ?: 'Department' }} &middot; {{ \Illuminate\Support\Carbon::parse($ua->exam_date)->format('d M Y') }}</span>
+                </div>
+                <a class="admin-action ghost" href="{{ route('admin.timetable', ['type' => $uaType, 'edit' => $ua->id]) }}#roster-panel" style="font-size:11px;min-height:30px;padding:0 10px;flex-shrink:0">Confirm Roster</a>
             </div>
         @endforeach
     </div>
@@ -323,12 +424,12 @@
             <div class="db-stat-trio-item">
                 <div class="db-stat-trio-number">{{ number_format($qrIssued) }}</div>
                 <div class="db-stat-trio-label">QR Passes Issued</div>
-                <div class="db-stat-trio-context">{{ number_format($totalScans) }} verified at entry</div>
+                <div class="db-stat-trio-context">{{ number_format($totalScans) }} verification scan{{ $totalScans === 1 ? '' : 's' }} logged</div>
             </div>
             <div class="db-stat-trio-item">
-                <div class="db-stat-trio-number {{ $pendingPhotoCount > 0 ? 'warn' : 'ok' }}">{{ number_format($pendingPhotoCount) }}</div>
-                <div class="db-stat-trio-label">Photos Pending</div>
-                <div class="db-stat-trio-context">{{ $pendingPhotoCount > 0 ? 'Blocking QR generation' : 'All photos reviewed' }}</div>
+                <div class="db-stat-trio-number {{ $attFlagged > 0 ? 'warn' : 'ok' }}">{{ number_format($attFlagged) }}</div>
+                <div class="db-stat-trio-label">Flagged Attendance</div>
+                <div class="db-stat-trio-context">{{ $attFlagged > 0 ? 'Requires invigilator/admin follow-up' : 'No flagged attendance alerts' }}</div>
             </div>
             <div class="db-stat-trio-item">
                 <div class="db-stat-trio-number">{{ number_format($paymentsVerified) }}</div>
@@ -350,9 +451,8 @@
         <div class="db-risk-list">
             @php
                 $riskItems = [
-                    ['label' => 'Duplicate QR Attempts', 'detail' => 'Same pass scanned multiple times', 'count' => $dupScans, 'level' => $dupScans > 10 ? 'red' : ($dupScans > 2 ? 'amber' : 'green'), 'suffix' => 'attempt' . ($dupScans === 1 ? '' : 's'), 'route' => route('admin.scan-logs')],
-                    ['label' => 'Rejected Scans', 'detail' => 'QR passes denied at point of entry', 'count' => $rejScans, 'level' => $rejScans > 20 ? 'red' : ($rejScans > 5 ? 'amber' : 'green'), 'suffix' => 'rejection' . ($rejScans === 1 ? '' : 's'), 'route' => route('admin.scan-logs')],
-                    ['label' => 'Pending Photo Approvals', 'detail' => 'Students blocked from QR generation', 'count' => $pendingPhotoCount, 'level' => $pendingPhotoCount > 30 ? 'red' : ($pendingPhotoCount > 5 ? 'amber' : 'green'), 'suffix' => 'pending', 'route' => route('admin.photo-approvals')],
+                    ['label' => 'Duplicate QR Attempts', 'detail' => 'Same pass scanned multiple times', 'count' => $dupScans, 'level' => $dupScans > 10 ? 'red' : ($dupScans > 2 ? 'amber' : 'green'), 'suffix' => 'attempt' . ($dupScans === 1 ? '' : 's'), 'route' => route('admin.attendance', ['tab' => 'verification', 'outcome_type' => 'duplicate'])],
+                    ['label' => 'Rejected Scans', 'detail' => 'QR passes denied at point of entry', 'count' => $rejScans, 'level' => $rejScans > 20 ? 'red' : ($rejScans > 5 ? 'amber' : 'green'), 'suffix' => 'rejection' . ($rejScans === 1 ? '' : 's'), 'route' => route('admin.attendance', ['tab' => 'verification', 'outcome_type' => 'rejected'])],
                     ['label' => 'Checked In — Not Submitted', 'detail' => 'Present but paper hand-in unconfirmed', 'count' => $intelNotSubmitted, 'level' => $intelNotSubmitted > 0 ? 'amber' : 'green', 'suffix' => 'student' . ($intelNotSubmitted === 1 ? '' : 's'), 'route' => route('admin.attendance')],
                     ['label' => 'Inactive Examiners', 'detail' => 'Examiner accounts currently disabled', 'count' => $inactExam, 'level' => $inactExam > 0 ? 'amber' : 'green', 'suffix' => 'inactive', 'route' => route('admin.examiners')],
                 ];
@@ -397,12 +497,12 @@
     <div class="db-group">
         <div class="db-group-head">
             <h2>Recent Scan Activity</h2>
-            <a href="{{ route('admin.scan-logs') }}">Verification Logs</a>
+            <a href="{{ route('admin.attendance', ['tab' => 'verification']) }}">Attendance &amp; Verification</a>
         </div>
         @forelse($recentLogs->take(5) as $log)
             <div class="db-activity-item">
                 <div class="db-activity-icon"
-                     style="{{ $log->decision === 'APPROVED' ? 'background:rgba(5,150,105,.12);color:var(--emerald)' : ($log->decision === 'REJECTED' ? 'background:rgba(220,38,38,.1);color:var(--red)' : 'background:rgba(138,117,85,.1);color:var(--amber)') }}">
+                     style="{{ $log->decision === 'APPROVED' ? 'background:rgba(85,117,101,.12);color:var(--emerald)' : ($log->decision === 'REJECTED' ? 'background:rgba(138,91,91,.12);color:var(--red)' : 'background:rgba(138,117,85,.12);color:var(--amber)') }}">
                     {{ $log->decision === 'APPROVED' ? 'OK' : ($log->decision === 'DUPLICATE' ? 'DUP' : 'REJ') }}
                 </div>
                 <div class="db-activity-text">
@@ -439,7 +539,9 @@
             <div class="db-session-row"><span>Exams Today</span><b>{{ number_format($todayExamCount) }}</b></div>
         </div>
         <div style="padding:10px 16px;border-top:1px solid var(--line)">
-            <a class="admin-action ghost" href="{{ route('admin.settings') }}" style="width:100%;justify-content:center;font-size:12px;min-height:34px">Session Settings</a>
+            <a class="admin-action ghost" href="{{ route($isSuperAdmin ? 'admin.settings' : 'admin.exam-sessions') }}" style="width:100%;justify-content:center;font-size:12px;min-height:34px">
+                {{ $isSuperAdmin ? 'Session Settings' : 'Exam Sessions Overview' }}
+            </a>
         </div>
     </div>
 
@@ -449,20 +551,20 @@
         <div class="db-shortcuts">
             @if($isSuperAdmin)
                 <a class="db-shortcut" href="{{ route('admin.student-registry') }}">Official Registry @if($officialStudents > 0)<span style="font-size:11px;color:var(--ink-3)">{{ number_format($officialStudents) }}</span>@endif</a>
-                <a class="db-shortcut" href="{{ route('admin.photo-approvals') }}">Photo Approvals @if($pendingPhotoCount > 0)<span class="db-shortcut-badge">{{ $pendingPhotoCount }}</span>@endif</a>
-                <a class="db-shortcut" href="{{ route('admin.timetable') }}">Timetable</a>
-                <a class="db-shortcut" href="{{ route('admin.qr-tokens') }}">QR Pass Records</a>
-                <a class="db-shortcut" href="{{ route('admin.scan-logs') }}">Verification Logs</a>
-                <a class="db-shortcut" href="{{ route('admin.attendance') }}">Attendance @if($intelNotSubmitted > 0)<span class="db-shortcut-badge red">{{ $intelNotSubmitted }}</span>@endif</a>
+                <a class="db-shortcut" href="{{ route('admin.photo-approvals') }}">Photo Approvals @if(($pendingPhotoCount + $pendingChangeCount) > 0)<span class="db-shortcut-badge">{{ $pendingPhotoCount + $pendingChangeCount }}</span>@endif</a>
+                <a class="db-shortcut" href="{{ route('admin.timetable', ['type' => 'exam']) }}">Assessments @if($unconfirmedRegCount > 0)<span class="db-shortcut-badge">{{ $unconfirmedRegCount }}</span>@endif</a>
+                <a class="db-shortcut" href="{{ route('admin.attendance') }}">Attendance Hierarchy @if($intelNotSubmitted > 0)<span class="db-shortcut-badge red">{{ $intelNotSubmitted }}</span>@endif</a>
+                <a class="db-shortcut" href="{{ route('admin.attendance', ['tab' => 'verification']) }}">Verification Activity</a>
                 <a class="db-shortcut" href="{{ route('admin.examiners') }}">Examiners @if($inactExam > 0)<span class="db-shortcut-badge">{{ $inactExam }}</span>@endif</a>
                 <a class="db-shortcut" href="{{ route('admin.activity') }}">Audit Trail</a>
-                <a class="db-shortcut" href="{{ route('admin.settings') }}">Settings</a>
+                <a class="db-shortcut" href="{{ route('admin.settings') }}">System Settings</a>
             @else
+                <a class="db-shortcut" href="{{ route('admin.attendance') }}">Attendance Hierarchy @if($intelNotSubmitted > 0)<span class="db-shortcut-badge red">{{ $intelNotSubmitted }}</span>@endif</a>
+                <a class="db-shortcut" href="{{ route('admin.photo-approvals') }}">Photo Approvals @if(($pendingPhotoCount + $pendingChangeCount) > 0)<span class="db-shortcut-badge">{{ $pendingPhotoCount + $pendingChangeCount }}</span>@endif</a>
+                <a class="db-shortcut" href="{{ route('admin.timetable', ['type' => 'exam']) }}">Assessments @if($unconfirmedRegCount > 0)<span class="db-shortcut-badge">{{ $unconfirmedRegCount }}</span>@endif</a>
                 <a class="db-shortcut" href="{{ route('admin.student-registry') }}">Official Registry</a>
-                <a class="db-shortcut" href="{{ route('admin.photo-approvals') }}">Photo Approvals @if($pendingPhotoCount > 0)<span class="db-shortcut-badge">{{ $pendingPhotoCount }}</span>@endif</a>
                 <a class="db-shortcut" href="{{ route('admin.students') }}">Students</a>
-                <a class="db-shortcut" href="{{ route('admin.timetable') }}">Timetable</a>
-                <a class="db-shortcut" href="{{ route('admin.scan-logs') }}">Verification Logs</a>
+                <a class="db-shortcut" href="{{ route('admin.attendance', ['tab' => 'verification']) }}">Verification Activity</a>
                 <a class="db-shortcut" href="{{ route('admin.payments') }}">Payments</a>
                 <a class="db-shortcut" href="{{ route('admin.examiners') }}">Examiners</a>
             @endif

@@ -469,11 +469,10 @@
 
                 {{-- Student Mini ID in Sidebar --}}
                 <div class="sp-side-profile">
-                    <div class="sp-side-avatar">
+                    <div class="sp-side-avatar" style="position:relative;overflow:hidden">
+                        <span>{{ $pInitials }}</span>
                         @if(!empty($student->profile_photo_path))
-                            <img src="{{ url('/photo-thumb/' . rawurlencode(ltrim(str_replace('\\', '/', $student->profile_photo_path), '/'))) }}" alt="{{ $student->full_name ?? 'Student' }}" onerror="this.remove()">
-                        @else
-                            <span>{{ $pInitials }}</span>
+                            <img src="{{ url('/photo-thumb/' . rawurlencode(ltrim(str_replace('\\', '/', $student->profile_photo_path), '/'))) }}" alt="{{ $student->full_name ?? 'Student' }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                         @endif
                     </div>
                     <div class="sp-side-info">

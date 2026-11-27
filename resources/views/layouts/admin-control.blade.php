@@ -48,45 +48,45 @@
             ['label' => 'Dashboard',          'route' => 'admin.dashboard',       'match' => 'admin/dashboard',          'icon' => $navIcons['dashboard']],
             ['label' => 'Risk Intelligence',  'route' => 'admin.intelligence',    'match' => 'admin/intelligence*',      'icon' => $navIcons['risk'],       'badge' => $warningCounts['risk'] ?? 0],
             ['section' => 'Assessments'],
-            ['label' => 'Exams',              'url' => $ttBase . '?type=exam',    'match' => 'admin/timetable*', 'typeQuery' => 'exam',   'icon' => $navIcons['exams']],
+            ['label' => 'Regular Exams',      'url' => $ttBase . '?type=exam',    'match' => 'admin/timetable*', 'typeQuery' => 'exam',   'icon' => $navIcons['exams']],
             ['label' => 'Tests',              'url' => $ttBase . '?type=test',    'match' => 'admin/timetable*', 'typeQuery' => 'test',   'icon' => $navIcons['tests']],
             ['label' => 'Make-ups',           'url' => $ttBase . '?type=makeup',  'match' => 'admin/timetable*', 'typeQuery' => 'makeup', 'icon' => $navIcons['makeups']],
-            ['section' => 'Registry'],
+            ['label' => 'Exam Sessions',      'route' => 'admin.exam-sessions',   'match' => 'admin/exam-sessions*',     'icon' => $navIcons['exams']],
+            ['section' => 'Registry & Identity'],
             ['label' => 'Student Registry',   'route' => 'admin.student-registry','match' => 'admin/student-registry*',  'icon' => $navIcons['registry']],
-            ['label' => 'Photo Approvals',    'route' => 'admin.photo-approvals', 'match' => 'admin/photo-approvals*',   'icon' => $navIcons['photo'],      'badge' => $pendingPhotos],
-            ['label' => 'Photo Change Requests', 'route' => 'admin.profile-photo-change-requests', 'match' => 'admin/profile-photo-change-requests*', 'icon' => $navIcons['photo'], 'badge' => $pendingPhotoChangeRequests],
-            ['section' => 'Students'],
+            ['label' => 'Photo Approvals',    'route' => 'admin.photo-approvals', 'match' => ['admin/photo-approvals*', 'admin/profile-photo-change-requests*'], 'icon' => $navIcons['photo'], 'badge' => ($pendingPhotos + $pendingPhotoChangeRequests)],
+            ['section' => 'Students & Attendance'],
             ['label' => 'Students',           'route' => 'admin.students',        'match' => 'admin/students*',          'icon' => $navIcons['students'],   'badge' => $warningCounts['students'] ?? 0],
+            ['label' => 'Attendance & Verification', 'route' => 'admin.attendance', 'match' => ['admin/attendance*', 'admin/scan-logs*'], 'icon' => $navIcons['attendance']],
+            ['label' => 'Student Activity',   'route' => 'admin.student-trace',   'match' => 'admin/student-trace*',     'icon' => $navIcons['audit']],
             ['label' => 'Payments',           'route' => 'admin.payments',        'match' => 'admin/payments*',          'icon' => $navIcons['payments']],
-            ['section' => 'Verification'],
-            ['label' => 'Verification Logs',  'route' => 'admin.scan-logs',       'match' => 'admin/scan-logs*',         'icon' => $navIcons['scanlogs']],
-            ['label' => 'Attendance',         'route' => 'admin.attendance',      'match' => 'admin/attendance*',        'icon' => $navIcons['attendance']],
-            ['section' => 'Configuration'],
+            ['section' => 'Staff & Oversight'],
             ['label' => 'Examiners',          'route' => 'admin.examiners',       'match' => 'admin/examiners*',         'icon' => $navIcons['examiners'],  'badge' => $warningCounts['examiners'] ?? 0],
-            ['label' => 'Settings',           'route' => 'admin.settings',        'match' => 'admin/settings*',          'icon' => $navIcons['settings']],
+            ['section' => 'Governance'],
             ['label' => 'Audit Logs',         'route' => 'admin.activity',        'match' => 'admin/activity*',          'icon' => $navIcons['audit']],
+            ['label' => 'Settings',           'route' => 'admin.settings',        'match' => 'admin/settings*',          'icon' => $navIcons['settings']],
             ['label' => 'Notes',              'route' => 'admin.notes',           'match' => 'admin/notes*',             'icon' => $navIcons['notes']],
         ];
     } else {
         $adminNav = [
+            ['section' => 'Operations'],
             ['label' => 'Dashboard',          'route' => 'admin.dashboard',       'match' => 'admin/dashboard',          'icon' => $navIcons['dashboard']],
             ['section' => 'Assessments'],
-            ['label' => 'Exams',              'url' => $ttBase . '?type=exam',    'match' => 'admin/timetable*', 'typeQuery' => 'exam',   'icon' => $navIcons['exams']],
+            ['label' => 'Regular Exams',      'url' => $ttBase . '?type=exam',    'match' => 'admin/timetable*', 'typeQuery' => 'exam',   'icon' => $navIcons['exams']],
             ['label' => 'Tests',              'url' => $ttBase . '?type=test',    'match' => 'admin/timetable*', 'typeQuery' => 'test',   'icon' => $navIcons['tests']],
             ['label' => 'Make-ups',           'url' => $ttBase . '?type=makeup',  'match' => 'admin/timetable*', 'typeQuery' => 'makeup', 'icon' => $navIcons['makeups']],
-            ['section' => 'Registry'],
+            ['section' => 'Registry & Identity'],
             ['label' => 'Student Registry',   'route' => 'admin.student-registry','match' => 'admin/student-registry*',  'icon' => $navIcons['registry']],
-            ['label' => 'Photo Approvals',    'route' => 'admin.photo-approvals', 'match' => 'admin/photo-approvals*',   'icon' => $navIcons['photo'],      'badge' => $pendingPhotos],
-            ['label' => 'Photo Change Requests', 'route' => 'admin.profile-photo-change-requests', 'match' => 'admin/profile-photo-change-requests*', 'icon' => $navIcons['photo'], 'badge' => $pendingPhotoChangeRequests],
-            ['section' => 'Students'],
+            ['label' => 'Photo Approvals',    'route' => 'admin.photo-approvals', 'match' => ['admin/photo-approvals*', 'admin/profile-photo-change-requests*'], 'icon' => $navIcons['photo'], 'badge' => ($pendingPhotos + $pendingPhotoChangeRequests)],
+            ['section' => 'Students & Attendance'],
             ['label' => 'Students',           'route' => 'admin.students',        'match' => 'admin/students*',          'icon' => $navIcons['students'],   'badge' => $warningCounts['students'] ?? 0],
+            ['label' => 'Attendance & Verification', 'route' => 'admin.attendance', 'match' => ['admin/attendance*', 'admin/scan-logs*'], 'icon' => $navIcons['attendance']],
+            ['label' => 'Student Activity',   'route' => 'admin.student-trace',   'match' => 'admin/student-trace*',     'icon' => $navIcons['audit']],
             ['label' => 'Payments',           'route' => 'admin.payments',        'match' => 'admin/payments*',          'icon' => $navIcons['payments']],
-            ['section' => 'Verification'],
-            ['label' => 'Verification Logs',  'route' => 'admin.scan-logs',       'match' => 'admin/scan-logs*',         'icon' => $navIcons['scanlogs']],
-            ['label' => 'Attendance',         'route' => 'admin.attendance',      'match' => 'admin/attendance*',        'icon' => $navIcons['attendance']],
-            ['section' => 'System'],
+            ['section' => 'Staff & System'],
             ['label' => 'Examiners',          'route' => 'admin.examiners',       'match' => 'admin/examiners*',         'icon' => $navIcons['examiners'],  'badge' => $warningCounts['examiners'] ?? 0],
             ['label' => 'Audit Logs',         'route' => 'admin.activity',        'match' => 'admin/activity*',          'icon' => $navIcons['audit']],
+            ['label' => 'Settings (View)',    'route' => 'admin.settings',        'match' => 'admin/settings*',          'icon' => $navIcons['settings']],
         ];
     }
 @endphp
@@ -248,11 +248,13 @@
 
     /* ── Status chips ─────────────────────────────────────────── */
     .admin-status { display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 10px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
-    .admin-status.green   { background: rgba(85,117,101,.12);  color: var(--emerald); }
-    .admin-status.red     { background: rgba(138,91,91,.12);   color: var(--red); }
-    .admin-status.amber   { background: rgba(138,117,85,.12);  color: var(--amber); }
-    .admin-status.blue    { background: rgba(51,71,95,.1);     color: var(--navy); }
-    .admin-status.neutral { background: rgba(95,112,130,.08);  color: var(--ink-3); }
+    .admin-status.green   { background: rgba(85,117,101,.11);  color: var(--emerald); }
+    .admin-status.red     { background: rgba(138,91,91,.11);   color: var(--red); }
+    .admin-status.amber,
+    .admin-status.orange  { background: rgba(138,117,85,.11);  color: var(--amber); }
+    .admin-status.blue    { background: rgba(51,71,95,.09);     color: var(--navy); }
+    .admin-status.neutral,
+    .admin-status.gray    { background: rgba(95,112,130,.08);  color: var(--ink-3); }
 
     /* ── Data tables ─────────────────────────────────────────── */
     .admin-table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; border-block: 1px solid var(--line); background: rgba(255,255,255,.5); box-sizing: border-box; }
@@ -458,7 +460,8 @@
                             <div class="admin-nav-section">{{ $item['section'] }}</div>
                         @else
                             @php
-                                $_active = request()->is($item['match'] ?? '');
+                                $matchRule = $item['match'] ?? '';
+                                $_active = is_array($matchRule) ? request()->is(...$matchRule) : request()->is($matchRule);
                                 if ($_active && isset($item['typeQuery'])) {
                                     $_active = request()->query('type') === $item['typeQuery'];
                                 }

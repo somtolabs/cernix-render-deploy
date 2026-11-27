@@ -1,781 +1,862 @@
 @extends('layouts.admin-control')
 
-@section('admin-title', 'Attendance Management')
+@section('admin-title', 'Attendance & Verification')
 
 @section('admin-content')
+@php
+    $tab = $activeTab ?? 'hierarchy';
+    $activeDept = trim((string) ($filters['department'] ?? ''));
+    $activeLevel = trim((string) ($filters['level'] ?? ''));
+
+    $baseQuery = array_filter([
+        'session_id'   => $selectedSessionId ?: null,
+        'timetable_id' => $selectedTimetableId ?: null,
+        'department'   => $activeDept ?: null,
+        'level'        => $activeLevel ?: null,
+        'status'       => $filters['status'] ?? null,
+        'q'            => $filters['q'] ?? null,
+    ], fn ($v) => $v !== null && $v !== '');
+
+    $verSum = $verificationData['overall_summary'] ?? [
+        'total_scans' => 0, 'approved_scans' => 0, 'entry_scans' => 0,
+        'exit_scans' => 0, 'repeated_scans' => 0, 'rejected_scans' => 0, 'total_students' => 0,
+    ];
+    $assOverview = $assessmentOverview ?? ['assessments' => [], 'totals' => ['assessments' => 0, 'eligible' => 0, 'present' => 0, 'submitted' => 0]];
+    $pct = ($summary['total_present'] > 0)
+        ? round(($summary['submitted'] / $summary['total_present']) * 100)
+        : 0;
+@endphp
+
 <style>
-    /* ── Attendance Container & Toolbars ──────────────── */
     .att-header-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+
+    /* Workspace Navigation Tabs */
+    .att-ws-tabs {
+        display:flex; gap:6px; flex-wrap:wrap; align-items:center;
+        margin-bottom:14px; border-bottom:1px solid var(--line); padding-bottom:10px;
+    }
+    .att-ws-tab {
+        display:inline-flex; align-items:center; gap:6px;
+        min-height:36px; padding:0 13px; border-radius:8px;
+        font-size:12.5px; font-weight:800; text-decoration:none;
+        color:var(--ink-2); background:#fff; border:1px solid var(--line);
+        transition:border-color .14s, background .14s, color .14s;
+    }
+    .att-ws-tab:hover { border-color:var(--navy); color:var(--navy); }
+    .att-ws-tab.active { background:var(--navy); color:#fff; border-color:var(--navy); }
+    .att-ws-count {
+        font-family:'JetBrains Mono',monospace; font-size:10.5px; opacity:.82;
+    }
+
+    /* Breadcrumb trail */
+    .att-crumb {
+        display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+        padding:10px 14px; margin-bottom:14px; border-radius:10px;
+        background:#fff; border:1px solid var(--line); font-size:12.5px;
+    }
+    .att-crumb-trail { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
+    .att-crumb-link { color:var(--navy); font-weight:700; text-decoration:none; }
+    .att-crumb-link:hover { text-decoration:underline; }
+    .att-crumb-sep { color:var(--ink-4); }
+    .att-crumb-current { font-weight:800; color:var(--ink); }
+
+    /* Filter Bar */
     .att-filter-bar {
-        background:#fff; border:1px solid var(--line); border-radius:14px;
-        padding:16px 18px; margin-bottom:18px;
-        box-shadow:0 1px 3px rgba(0,0,0,.03);
+        background:#fff; border:1px solid var(--line); border-radius:12px;
+        padding:14px 16px; margin-bottom:14px;
     }
     .att-filter-grid {
         display:grid; grid-template-columns:repeat(12, minmax(0, 1fr));
-        gap:12px; align-items:flex-end;
+        gap:10px; align-items:flex-end;
     }
-    .att-filter-group { display:grid; gap:5px; }
-    .att-filter-group.col-session { grid-column:span 3; }
-    .att-filter-group.col-exam    { grid-column:span 4; }
-    .att-filter-group.col-dept    { grid-column:span 3; }
-    .att-filter-group.col-level   { grid-column:span 2; }
-    .att-filter-group.col-status  { grid-column:span 3; }
-    .att-filter-group.col-search  { grid-column:span 6; }
-    .att-filter-group.col-actions { grid-column:span 3; display:flex; gap:8px; align-items:flex-end; }
-
-    .att-filter-group label {
-        font-size:10.5px; font-weight:800; text-transform:uppercase;
+    .att-fg { display:grid; gap:4px; min-width:0; }
+    .att-fg.col-sess  { grid-column:span 3; }
+    .att-fg.col-exam  { grid-column:span 4; }
+    .att-fg.col-dept  { grid-column:span 3; }
+    .att-fg.col-lvl   { grid-column:span 2; }
+    .att-fg.col-st    { grid-column:span 3; }
+    .att-fg.col-q     { grid-column:span 6; }
+    .att-fg.col-act   { grid-column:span 3; display:flex; gap:8px; }
+    .att-fg label {
+        font-size:10px; font-weight:800; text-transform:uppercase;
         letter-spacing:.08em; color:var(--ink-4);
     }
     .att-select, .att-input {
-        width:100%; min-height:42px; padding:0 12px;
-        border:1px solid var(--line-2); border-radius:10px;
-        background:#fff; color:var(--ink); font-size:13px;
-        box-sizing:border-box;
+        width:100%; min-height:38px; padding:0 10px;
+        border:1px solid var(--line-2); border-radius:8px;
+        background:#fff; color:var(--ink); font-size:12.5px; box-sizing:border-box;
     }
-    .att-select:focus, .att-input:focus {
-        outline:none; border-color:var(--navy);
-        box-shadow:0 0 0 3px rgba(15,32,80,.08);
-    }
+    .att-select:focus, .att-input:focus { outline:none; border-color:var(--navy); }
 
-    /* ── Overall Stats Strip ───────────────────────────── */
-    .att-stats-strip {
-        display:flex; flex-wrap:wrap; border:1px solid var(--line);
-        border-radius:14px; overflow:hidden; margin-bottom:18px; background:#fff;
-        box-shadow:0 1px 3px rgba(0,0,0,.03);
+    /* Compact Grouped Metrics Strip */
+    .att-kpi-grid {
+        display:grid; grid-template-columns:repeat(4, minmax(0, 1fr));
+        border:1px solid var(--line); border-radius:12px; overflow:hidden;
+        background:#fff; margin-bottom:14px;
     }
-    .att-stat-cell {
-        flex:1; min-width:130px; padding:14px 18px;
-        border-right:1px solid var(--line);
+    .att-kpi-cell {
+        padding:12px 14px; border-right:1px solid var(--line); min-width:0;
     }
-    .att-stat-cell:last-child { border-right:0; }
-    .att-stat-label {
-        display:block; font-size:10px; font-weight:900;
+    .att-kpi-cell:last-child { border-right:0; }
+    .att-kpi-lbl {
+        display:block; font-size:10px; font-weight:900; text-transform:uppercase;
+        letter-spacing:.08em; color:var(--ink-4);
+    }
+    .att-kpi-val {
+        display:block; margin-top:4px; font-size:21px; font-weight:900;
+        line-height:1.05; font-family:'JetBrains Mono',monospace; color:var(--navy);
+    }
+    .att-kpi-val.emerald { color:var(--emerald); }
+    .att-kpi-val.amber { color:var(--amber); }
+    .att-kpi-sub { display:block; margin-top:3px; font-size:11px; color:var(--ink-3); }
+
+    /* Inline Progress Bar */
+    .att-mini-track {
+        width:100%; max-width:96px; height:5px; border-radius:999px;
+        background:var(--line); overflow:hidden; display:inline-block; vertical-align:middle;
+    }
+    .att-mini-fill { height:100%; background:var(--emerald); border-radius:999px; }
+
+    /* Level Tabs Ribbon inside Selected Dept */
+    .att-level-tabs {
+        display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px;
+        padding:10px 12px; background:#fff; border:1px solid var(--line); border-radius:10px;
+    }
+    .att-level-tab {
+        display:inline-flex; align-items:center; gap:6px;
+        padding:5px 11px; border-radius:8px; font-size:12px; font-weight:700;
+        border:1px solid var(--line); background:var(--bg); color:var(--ink-2);
+        text-decoration:none; white-space:nowrap;
+    }
+    .att-level-tab:hover { border-color:var(--navy); color:var(--navy); }
+    .att-level-tab.active { background:var(--navy); color:#fff; border-color:var(--navy); }
+
+    /* Clean Institutional Tables (Desktop) + Structured Cards (Mobile) */
+    .att-panel {
+        background:#fff; border:1px solid var(--line); border-radius:12px;
+        overflow:hidden; margin-bottom:14px;
+    }
+    .att-panel-head {
+        display:flex; justify-content:space-between; align-items:center;
+        gap:10px; flex-wrap:wrap; padding:12px 16px;
+        border-bottom:1px solid var(--line); background:var(--bg);
+    }
+    .att-panel-head h2 { margin:0; font-size:13px; font-weight:900; color:var(--ink); }
+    .att-panel-head span { font-size:11.5px; color:var(--ink-3); }
+
+    .att-table-wrap { overflow-x:auto; }
+    .att-table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    .att-table th {
+        text-align:left; padding:10px 14px; font-size:10px; font-weight:900;
         text-transform:uppercase; letter-spacing:.08em; color:var(--ink-4);
+        border-bottom:1px solid var(--line); background:#fff; white-space:nowrap;
     }
-    .att-stat-value {
-        display:block; margin-top:5px; font-size:24px; font-weight:900;
-        line-height:1; font-family:'JetBrains Mono',monospace;
+    .att-table td {
+        padding:11px 14px; border-bottom:1px solid var(--line);
+        vertical-align:middle; color:var(--ink);
     }
-    .att-stat-sub { display:block; font-size:11px; color:var(--ink-3); margin-top:4px; }
-    .att-stat-cell.total .att-stat-value     { color:var(--navy); }
-    .att-stat-cell.present .att-stat-value   { color:var(--navy); }
-    .att-stat-cell.checked .att-stat-value   { color:var(--amber); }
-    .att-stat-cell.submitted .att-stat-value { color:var(--emerald); }
-    .att-stat-cell.pending .att-stat-value   { color:var(--ink-3); }
-    .att-stat-cell.flagged .att-stat-value   { color:var(--red); }
+    .att-table tr:last-child td { border-bottom:0; }
+    .att-table tr:hover td { background:rgba(245,245,242,.5); }
 
-    /* Progress bar */
-    .att-progress-card {
-        border:1px solid var(--line); border-radius:12px; padding:12px 18px;
-        margin-bottom:20px; background:#fff;
+    .att-stu-cell { display:flex; align-items:center; gap:10px; min-width:0; }
+    .att-stu-avatar {
+        width:34px; height:34px; border-radius:999px; background:var(--navy); color:#fff;
+        display:grid; place-items:center; font-size:11px; font-weight:800; flex-shrink:0;
+        overflow:hidden; position:relative;
     }
-    .att-progress-head { display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:var(--ink-2); }
-    .att-progress-track { height:6px; border-radius:999px; background:var(--line); overflow:hidden; margin-top:8px; }
-    .att-progress-fill { height:100%; border-radius:999px; background:var(--emerald); transition:width .4s ease; }
+    .att-stu-avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+    .att-stu-name { font-weight:800; font-size:13px; color:var(--ink); display:block; overflow-wrap:anywhere; }
+    .att-stu-matric { font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--navy); font-weight:700; }
 
-    /* ── Hierarchy Tree Layout ─────────────────────────── */
-    .att-tree-bar {
-        display:flex; justify-content:space-between; align-items:center;
-        margin-bottom:12px; gap:10px; flex-wrap:wrap;
+    .att-lvl-chip {
+        display:inline-flex; align-items:center; padding:3px 8px; border-radius:6px;
+        background:var(--bg); border:1px solid var(--line-2); font-size:11px; font-weight:700;
+        color:var(--ink-2); text-decoration:none; font-family:'JetBrains Mono',monospace;
     }
-    .att-tree-title { font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:var(--ink-3); }
-    .att-tree-actions { display:flex; gap:8px; align-items:center; }
+    .att-lvl-chip:hover { border-color:var(--navy); color:var(--navy); }
 
-    .att-hierarchy { display:grid; gap:16px; margin-bottom:24px; }
+    .att-badge {
+        display:inline-flex; align-items:center; padding:3px 8px; border-radius:999px;
+        font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:.04em; white-space:nowrap;
+    }
+    .att-badge.submitted, .att-badge.APPROVED { background:rgba(85,117,101,.13); color:var(--emerald); }
+    .att-badge.checked_in, .att-badge.DUPLICATE { background:rgba(138,117,85,.13); color:var(--amber); }
+    .att-badge.flagged, .att-badge.REJECTED { background:rgba(138,91,91,.13); color:var(--red); }
+    .att-badge.not_checked_in { background:rgba(51,71,95,.07); color:var(--ink-3); }
 
-    /* ── Department Node ───────────────────────────────── */
-    .att-dept-node {
-        background:#fff; border:1px solid var(--line); border-radius:14px;
-        overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,.03);
-        transition:border-color .15s ease;
+    /* Mobile Directory / Hierarchy Responsive Conversion */
+    @media (max-width: 960px) {
+        .att-fg.col-sess, .att-fg.col-exam, .att-fg.col-dept { grid-column:span 6; }
+        .att-fg.col-lvl, .att-fg.col-st { grid-column:span 6; }
+        .att-fg.col-q { grid-column:span 8; }
+        .att-fg.col-act { grid-column:span 4; }
+        .att-kpi-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+        .att-kpi-cell:nth-child(2n) { border-right:0; }
+        .att-kpi-cell { border-bottom:1px solid var(--line); }
+        .att-kpi-cell:nth-last-child(-n+2) { border-bottom:0; }
     }
-    .att-dept-head {
-        display:flex; justify-content:space-between; align-items:center;
-        padding:14px 18px; background:var(--bg); border-bottom:1px solid var(--line);
-        cursor:pointer; user-select:none; gap:12px; flex-wrap:wrap;
-    }
-    .att-dept-head:hover { background:rgba(45,63,85,.04); }
-    .att-dept-left { display:flex; align-items:center; gap:12px; min-width:0; }
-    .att-dept-chevron {
-        width:22px; height:22px; display:grid; place-items:center;
-        border-radius:6px; background:rgba(15,32,80,.07); color:var(--navy);
-        transition:transform .2s ease; flex-shrink:0;
-    }
-    .att-dept-node.collapsed .att-dept-chevron { transform:rotate(-90deg); }
-    .att-dept-icon {
-        width:32px; height:32px; border-radius:8px; background:rgba(15,32,80,.09);
-        color:var(--navy); display:grid; place-items:center; flex-shrink:0;
-    }
-    .att-dept-title-wrap { min-width:0; }
-    .att-dept-title {
-        font-size:15px; font-weight:900; color:var(--navy); margin:0;
-        overflow-wrap:anywhere; line-height:1.2;
-    }
-    .att-dept-sub { font-size:11.5px; color:var(--ink-3); margin-top:2px; }
-
-    .att-dept-badges { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-    .att-pill {
-        display:inline-flex; align-items:center; gap:4px;
-        padding:3px 8px; border-radius:999px; font-size:11px;
-        font-weight:800; letter-spacing:.02em; white-space:nowrap;
-    }
-    .att-pill.candidates { background:rgba(15,32,80,.07); color:var(--navy); }
-    .att-pill.checked-in { background:rgba(217,119,6,.12); color:#b45309; }
-    .att-pill.submitted  { background:rgba(5,150,105,.12); color:#047857; }
-    .att-pill.flagged    { background:rgba(220,38,38,.12); color:#b91c1c; }
-    .att-pill.pending    { background:rgba(100,116,139,.12); color:#475569; }
-
-    .att-dept-body { padding:14px 18px; display:grid; gap:14px; background:#fff; }
-    .att-dept-node.collapsed .att-dept-body { display:none; }
-
-    /* ── Academic Level Node ───────────────────────────── */
-    .att-level-node {
-        border:1px solid var(--line-2); border-radius:12px;
-        overflow:hidden; background:#fff;
-    }
-    .att-level-head {
-        display:flex; justify-content:space-between; align-items:center;
-        padding:10px 14px; background:rgba(241,245,249,.6); border-bottom:1px solid var(--line);
-        cursor:pointer; user-select:none; gap:10px; flex-wrap:wrap;
-    }
-    .att-level-head:hover { background:rgba(241,245,249,1); }
-    .att-level-left { display:flex; align-items:center; gap:10px; }
-    .att-level-chevron {
-        width:18px; height:18px; display:grid; place-items:center;
-        border-radius:4px; color:var(--ink-3);
-        transition:transform .2s ease;
-    }
-    .att-level-node.collapsed .att-level-chevron { transform:rotate(-90deg); }
-    .att-level-badge-code {
-        padding:2px 7px; border-radius:6px; background:var(--navy);
-        color:#fff; font-size:11px; font-weight:900; letter-spacing:.04em;
-        font-family:'JetBrains Mono',monospace;
-    }
-    .att-level-title { font-size:13px; font-weight:800; color:var(--ink); }
-
-    .att-level-badges { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-
-    .att-level-body { padding:12px; display:grid; gap:8px; }
-    .att-level-node.collapsed .att-level-body { display:none; }
-
-    /* ── Student Row Card ──────────────────────────────── */
-    .att-student-card {
-        border:1px solid var(--line); border-radius:10px;
-        background:#fff; padding:12px 14px; display:grid;
-        gap:10px; box-shadow:0 1px 2px rgba(0,0,0,.02);
-        transition:all .14s ease;
-    }
-    .att-student-card:hover {
-        border-color:var(--line-3, #cbd5e1);
-        box-shadow:0 3px 8px rgba(0,0,0,.05);
-    }
-    .att-student-card.status-submitted { border-left:4px solid var(--emerald); }
-    .att-student-card.status-checked_in { border-left:4px solid var(--amber); }
-    .att-student-card.status-flagged   { border-left:4px solid var(--red); }
-    .att-student-card.status-not_checked_in { border-left:4px solid var(--line-2); background:rgba(248,250,252,.7); }
-
-    .att-student-main {
-        display:flex; justify-content:space-between; align-items:flex-start;
-        gap:12px; flex-wrap:wrap;
-    }
-    .att-student-identity { display:flex; align-items:center; gap:12px; min-width:0; }
-    .att-student-avatar-wrap { flex-shrink:0; }
-    .att-student-details { min-width:0; }
-    .att-student-name {
-        font-size:13.5px; font-weight:900; color:var(--ink);
-        overflow-wrap:anywhere; line-height:1.25;
-    }
-    .att-student-meta {
-        display:flex; align-items:center; gap:6px; flex-wrap:wrap;
-        margin-top:3px; font-size:11.5px; color:var(--ink-3);
-    }
-    .att-student-matric {
-        font-family:'JetBrains Mono',monospace; font-weight:800;
-        color:var(--navy); letter-spacing:.02em; overflow-wrap:anywhere;
-    }
-    .att-tag {
-        display:inline-block; padding:1px 6px; border-radius:4px;
-        font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.04em;
-    }
-    .att-tag.regular   { background:rgba(15,32,80,.07); color:var(--navy); }
-    .att-tag.carryover { background:rgba(138,117,85,.12); color:#854d0e; }
-    .att-tag.elective  { background:rgba(100,116,139,.12); color:#475569; }
-    .att-tag.walk_in   { background:rgba(217,119,6,.14); color:#b45309; }
-    .att-tag.unmapped  { background:rgba(220,38,38,.12); color:#b91c1c; }
-
-    .att-student-right {
-        display:flex; flex-direction:column; align-items:flex-end;
-        gap:6px; flex-shrink:0;
-    }
-    .att-status-badge {
-        display:inline-flex; align-items:center; gap:5px;
-        padding:4px 9px; border-radius:999px; font-size:10.5px;
-        font-weight:900; letter-spacing:.05em; text-transform:uppercase;
-    }
-    .att-status-badge.submitted      { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .att-status-badge.checked_in     { background:rgba(217,119,6,.14); color:#b45309; }
-    .att-status-badge.flagged        { background:rgba(220,38,38,.12); color:var(--red); }
-    .att-status-badge.not_checked_in { background:rgba(100,116,139,.14); color:#475569; }
-
-    .att-student-times {
-        font-size:11px; font-family:'JetBrains Mono',monospace;
-        color:var(--ink-3); text-align:right; line-height:1.5;
-    }
-
-    /* Assisted Check-in Note */
-    .att-assisted-box {
-        background:rgba(217,119,6,.07); border:1px solid rgba(217,119,6,.2);
-        border-radius:8px; padding:6px 10px; font-size:11px;
-        color:#92400e; display:flex; align-items:center; justify-content:space-between;
-        gap:8px; flex-wrap:wrap;
-    }
-
-    /* Verification Scan Drawer */
-    .att-scans-tray {
-        background:rgba(15,32,80,.03); border:1px solid var(--line);
-        border-radius:8px; padding:10px 12px; margin-top:4px;
-    }
-    .att-scans-tray-head {
-        font-size:11px; font-weight:800; text-transform:uppercase;
-        letter-spacing:.06em; color:var(--navy); margin-bottom:8px;
-        display:flex; justify-content:space-between; align-items:center;
-    }
-    .att-scan-list { display:grid; gap:6px; }
-    .att-scan-item {
-        display:flex; align-items:center; justify-content:space-between;
-        gap:8px; padding:6px 10px; background:#fff; border:1px solid var(--line);
-        border-radius:6px; font-size:11.5px; flex-wrap:wrap;
-    }
-    .att-scan-decision {
-        font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:.05em;
-        padding:2px 6px; border-radius:4px;
-    }
-    .att-scan-decision.APPROVED  { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .att-scan-decision.REJECTED  { background:rgba(220,38,38,.12); color:var(--red); }
-    .att-scan-decision.DUPLICATE { background:rgba(217,119,6,.14); color:#b45309; }
-
-    /* ── Responsive Queries ────────────────────────────── */
-    @media (max-width:1100px) {
-        .att-filter-group.col-session { grid-column:span 6; }
-        .att-filter-group.col-exam    { grid-column:span 6; }
-        .att-filter-group.col-dept    { grid-column:span 4; }
-        .att-filter-group.col-level   { grid-column:span 4; }
-        .att-filter-group.col-status  { grid-column:span 4; }
-        .att-filter-group.col-search  { grid-column:span 8; }
-        .att-filter-group.col-actions { grid-column:span 4; }
-    }
-    @media (max-width:768px) {
-        .att-filter-group.col-session { grid-column:span 12; }
-        .att-filter-group.col-exam    { grid-column:span 12; }
-        .att-filter-group.col-dept    { grid-column:span 6; }
-        .att-filter-group.col-level   { grid-column:span 6; }
-        .att-filter-group.col-status  { grid-column:span 6; }
-        .att-filter-group.col-search  { grid-column:span 12; }
-        .att-filter-group.col-actions { grid-column:span 12; }
-        .att-stat-cell { min-width:calc(50% - 1px); border-bottom:1px solid var(--line); }
-        .att-stat-cell:nth-child(2n) { border-right:0; }
-        .att-stat-cell:last-child { border-bottom:0; }
-    }
-    @media (max-width:600px) {
-        .att-filter-group.col-dept   { grid-column:span 12; }
-        .att-filter-group.col-level  { grid-column:span 12; }
-        .att-filter-group.col-status { grid-column:span 12; }
-        .att-student-main { flex-direction:column; gap:8px; }
-        .att-student-right {
-            flex-direction:row; justify-content:space-between; align-items:center;
-            width:100%; border-top:1px solid var(--line); padding-top:8px;
+    @media (max-width: 720px) {
+        .att-table-responsive thead { display:none; }
+        .att-table-responsive,
+        .att-table-responsive tbody,
+        .att-table-responsive tr,
+        .att-table-responsive td { display:block; width:100%; box-sizing:border-box; }
+        .att-table-responsive tr {
+            padding:12px 14px; border-bottom:1px solid var(--line);
+            display:grid; gap:7px;
         }
-        .att-student-times { text-align:left; }
+        .att-table-responsive td {
+            border:0; padding:0; display:flex; justify-content:space-between;
+            align-items:center; gap:10px; flex-wrap:wrap;
+        }
+        .att-table-responsive td[data-label]::before {
+            content:attr(data-label); font-size:10px; font-weight:800;
+            text-transform:uppercase; letter-spacing:.06em; color:var(--ink-4);
+        }
+        .att-table-responsive td.att-td-primary { display:block; padding-bottom:4px; }
+        .att-table-responsive td.att-td-primary::before { display:none; }
     }
-    @media (max-width:360px) {
-        .att-stat-cell { min-width:100% !important; border-right:0 !important; }
-        .att-dept-head { padding:12px 14px; }
-        .att-dept-body { padding:10px 12px; }
+    @media (max-width: 540px) {
+        .att-filter-grid { grid-template-columns:1fr; }
+        .att-fg.col-sess, .att-fg.col-exam, .att-fg.col-dept, .att-fg.col-lvl,
+        .att-fg.col-st, .att-fg.col-q, .att-fg.col-act { grid-column:1 / -1; }
+        .att-kpi-grid { grid-template-columns:1fr; }
+        .att-kpi-cell { border-right:0; border-bottom:1px solid var(--line); }
+        .att-kpi-cell:last-child { border-bottom:0; }
     }
 </style>
 
+{{-- Page Header --}}
 <div class="admin-page-head">
     <div>
-        <div class="cx-eyebrow">Institutional Records</div>
+        <div class="cx-eyebrow">Institutional Attendance &amp; Scan Trace</div>
         <h1>Attendance Management</h1>
-        <p>Institutional grouping by Department &rarr; Academic Level &rarr; Students with Official Student Registry mapping.</p>
+        <p>Unified Department &rarr; Academic Level &rarr; Assessment &rarr; Student workspace with integrated verification activity.</p>
     </div>
     <div class="att-header-actions">
-        <button type="button" class="admin-action ghost" id="toggleAllTreeBtn" style="font-size:12px;min-height:36px">
-            Collapse All
-        </button>
-        <a class="admin-action ghost" href="{{ route('admin.scan-logs') }}" style="font-size:12px;min-height:36px">Verification Trace</a>
-        <a class="admin-action ghost" href="{{ route('admin.timetable') }}" style="font-size:12px;min-height:36px">Assessments</a>
+        <a class="admin-action ghost" href="{{ route('admin.student-trace') }}">Student Activity</a>
+        <a class="admin-action ghost" href="{{ route('admin.timetable', ['type' => 'exam']) }}">Assessments</a>
     </div>
 </div>
 
-@if($sessions->isEmpty())
-    <section class="admin-section">
-        <div class="admin-section-body">
-            <div class="admin-empty">No academic sessions found. Create an exam session to begin tracking attendance.</div>
-        </div>
-    </section>
-@else
+{{-- Workspace Section Tabs --}}
+<nav class="att-ws-tabs" aria-label="Attendance and Verification views">
+    <a class="att-ws-tab {{ $tab === 'hierarchy' ? 'active' : '' }}"
+       href="{{ route('admin.attendance', array_merge($baseQuery, ['tab' => 'hierarchy'])) }}">
+        Institutional Hierarchy
+        <span class="att-ws-count">{{ $totalStudentsCount }}</span>
+    </a>
+    <a class="att-ws-tab {{ $tab === 'assessments' ? 'active' : '' }}"
+       href="{{ route('admin.attendance', array_merge($baseQuery, ['tab' => 'assessments'])) }}">
+        Assessment Attendance
+        <span class="att-ws-count">{{ $assOverview['totals']['assessments'] }}</span>
+    </a>
+    <a class="att-ws-tab {{ $tab === 'verification' ? 'active' : '' }}"
+       href="{{ route('admin.attendance', array_merge($baseQuery, ['tab' => 'verification'])) }}">
+        Verification Activity
+        <span class="att-ws-count">{{ number_format($verSum['total_scans']) }}</span>
+    </a>
+    <a class="att-ws-tab {{ $tab === 'feed' ? 'active' : '' }}"
+       href="{{ route('admin.attendance', array_merge($baseQuery, ['tab' => 'feed'])) }}">
+        Chronological Feed
+    </a>
+</nav>
 
-{{-- ─── Filter Bar ─────────────────────────────────────────── --}}
-<form method="GET" action="{{ route('admin.attendance') }}" class="att-filter-bar" id="attendanceFilterForm">
+{{-- Context Breadcrumb --}}
+<nav class="att-crumb" aria-label="Attendance hierarchy breadcrumb">
+    <div class="att-crumb-trail">
+        @if($activeDept === '' && $activeLevel === '' && !$selectedTimetable)
+            <span class="att-crumb-current">All Departments ({{ count($departmentDirectory) }})</span>
+        @else
+            <a class="att-crumb-link" href="{{ route('admin.attendance', array_filter(['tab' => $tab, 'session_id' => $selectedSessionId ?: null])) }}">All Departments</a>
+            @if($activeDept !== '')
+                <span class="att-crumb-sep">/</span>
+                @if($activeLevel !== '' || $selectedTimetable)
+                    <a class="att-crumb-link" href="{{ route('admin.attendance', array_filter(['tab' => $tab, 'session_id' => $selectedSessionId ?: null, 'department' => $activeDept])) }}">{{ $activeDept }}</a>
+                @else
+                    <span class="att-crumb-current">{{ $activeDept }}</span>
+                @endif
+            @endif
+            @if($activeLevel !== '')
+                <span class="att-crumb-sep">/</span>
+                <span class="att-crumb-current">{{ is_numeric($activeLevel) ? $activeLevel . ' Level' : ucfirst($activeLevel) }}</span>
+            @endif
+            @if($selectedTimetable)
+                <span class="att-crumb-sep">/</span>
+                <span class="att-crumb-current">{{ $selectedTimetable->course_code }}</span>
+            @endif
+        @endif
+    </div>
+    @if($activeDept !== '' || $activeLevel !== '' || $selectedTimetable)
+        <a class="admin-action ghost" style="min-height:28px;padding:0 10px;font-size:11px"
+           href="{{ route('admin.attendance', array_filter(['tab' => $tab, 'session_id' => $selectedSessionId ?: null])) }}">
+            Reset Scope
+        </a>
+    @endif
+</nav>
+
+{{-- Unified Filters --}}
+<form class="att-filter-bar" method="GET" action="{{ route('admin.attendance') }}">
+    <input type="hidden" name="tab" value="{{ $tab }}">
     <div class="att-filter-grid">
-        <div class="att-filter-group col-session">
-            <label for="session_id_select">Academic Session</label>
-            <select class="att-select" id="session_id_select" name="session_id" onchange="this.form.submit()">
-                @foreach($sessions as $sess)
-                    <option value="{{ $sess->session_id }}" @selected($sess->session_id == $selectedSessionId)>
-                        {{ trim($sess->semester . ' ' . $sess->academic_year) ?: 'Session ' . $sess->session_id }}
-                        @if($sess->is_active) (Active) @endif
+        <div class="att-fg col-sess">
+            <label for="att_session">Academic Session</label>
+            <select class="att-select" id="att_session" name="session_id" onchange="this.form.submit()">
+                @foreach($sessions as $s)
+                    <option value="{{ $s->session_id }}" @selected($selectedSessionId == $s->session_id)>
+                        {{ $s->semester }} {{ $s->academic_year }} @if($s->is_active)(Active)@endif
                     </option>
                 @endforeach
             </select>
         </div>
 
-        <div class="att-filter-group col-exam">
-            <label for="timetable_id_select">Filter by Assessment</label>
-            <select class="att-select" id="timetable_id_select" name="timetable_id" onchange="this.form.submit()">
+        <div class="att-fg col-exam">
+            <label for="att_timetable">Assessment</label>
+            <select class="att-select" id="att_timetable" name="timetable_id" onchange="this.form.submit()">
                 <option value="">All assessments in session</option>
                 @foreach($timetables as $tt)
-                    <option value="{{ $tt->id }}" @selected($tt->id == $selectedTimetableId)>
-                        {{ $tt->course_code }} &mdash; {{ $tt->dept_name ?? 'General' }} L{{ $tt->level }}
-                        ({{ \Carbon\Carbon::parse($tt->exam_date)->format('d M') }}, {{ substr((string)$tt->start_time, 0, 5) }})
+                    <option value="{{ $tt->id }}" @selected($selectedTimetableId == $tt->id)>
+                        {{ $tt->course_code }} &mdash; {{ Str::limit($tt->course_title, 28) }} ({{ ucfirst($tt->assessment_type ?? 'exam') }})
                     </option>
                 @endforeach
             </select>
         </div>
 
-        <div class="att-filter-group col-dept">
-            <label for="dept_select">Department</label>
-            <select class="att-select" id="dept_select" name="department" onchange="this.form.submit()">
+        <div class="att-fg col-dept">
+            <label for="att_dept">Department</label>
+            <select class="att-select" id="att_dept" name="department" onchange="this.form.submit()">
                 <option value="">All Departments</option>
                 @foreach($departments as $dept)
-                    <option value="{{ $dept }}" @selected(($filters['department'] ?? '') === $dept)>{{ $dept }}</option>
+                    <option value="{{ $dept }}" @selected($activeDept === $dept)>{{ $dept }}</option>
                 @endforeach
             </select>
         </div>
 
-        <div class="att-filter-group col-level">
-            <label for="level_select">Level</label>
-            <select class="att-select" id="level_select" name="level" onchange="this.form.submit()">
+        <div class="att-fg col-lvl">
+            <label for="att_level">Level</label>
+            <select class="att-select" id="att_level" name="level" onchange="this.form.submit()">
                 <option value="">All Levels</option>
-                @foreach(['100' => '100 Level', '200' => '200 Level', '300' => '300 Level', '400' => '400 Level', '500' => '500 Level', 'unassigned' => 'Unassigned Level'] as $lVal => $lLabel)
-                    <option value="{{ $lVal }}" @selected(($filters['level'] ?? '') === $lVal)>{{ $lLabel }}</option>
+                @foreach(['100' => '100 Level', '200' => '200 Level', '300' => '300 Level', '400' => '400 Level', '500' => '500 Level', 'unassigned' => 'Unassigned'] as $lv => $ll)
+                    <option value="{{ $lv }}" @selected($activeLevel === $lv)>{{ $ll }}</option>
                 @endforeach
             </select>
         </div>
 
-        <div class="att-filter-group col-status">
-            <label for="status_select">Attendance Status</label>
-            <select class="att-select" id="status_select" name="status" onchange="this.form.submit()">
-                <option value="">All Statuses</option>
-                <option value="checked_in" @selected(($filters['status'] ?? '') === 'checked_in')>Checked In (Writing)</option>
-                <option value="submitted"  @selected(($filters['status'] ?? '') === 'submitted')>Submitted (Completed)</option>
-                <option value="flagged"    @selected(($filters['status'] ?? '') === 'flagged')>Flagged (Needs Review)</option>
-                <option value="yet_to_appear" @selected(($filters['status'] ?? '') === 'yet_to_appear')>Yet to Appear (Absent)</option>
-            </select>
+        @if(in_array($tab, ['verification', 'feed'], true))
+            <div class="att-fg col-st">
+                <label for="att_outcome">Scan Outcome</label>
+                <select class="att-select" id="att_outcome" name="outcome_type" onchange="this.form.submit()">
+                    <option value="">All Outcomes</option>
+                    <option value="entry" @selected(($filters['outcome_type'] ?? '') === 'entry')>Approved Entry</option>
+                    <option value="exit" @selected(($filters['outcome_type'] ?? '') === 'exit')>Approved Exit / Departure</option>
+                    <option value="duplicate" @selected(($filters['outcome_type'] ?? '') === 'duplicate')>Duplicate Attempt</option>
+                    <option value="rejected" @selected(($filters['outcome_type'] ?? '') === 'rejected')>Rejected / Failed</option>
+                </select>
+            </div>
+        @else
+            <div class="att-fg col-st">
+                <label for="att_status">Attendance Status</label>
+                <select class="att-select" id="att_status" name="status" onchange="this.form.submit()">
+                    <option value="">All Statuses</option>
+                    <option value="checked_in" @selected(($filters['status'] ?? '') === 'checked_in')>Checked In (Writing)</option>
+                    <option value="submitted" @selected(($filters['status'] ?? '') === 'submitted')>Submitted</option>
+                    <option value="flagged" @selected(($filters['status'] ?? '') === 'flagged')>Flagged</option>
+                    @if($selectedTimetableId)
+                        <option value="not_checked_in" @selected(($filters['status'] ?? '') === 'not_checked_in')>Yet to Appear</option>
+                    @endif
+                </select>
+            </div>
+        @endif
+
+        <div class="att-fg col-q">
+            <label for="att_q">Search Student, Matric, or Course</label>
+            <input type="text" class="att-input" id="att_q" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Name, matric number, or course code...">
         </div>
 
-        <div class="att-filter-group col-search">
-            <label for="matric_search_input">Search Candidate</label>
-            <input type="text" class="att-input" id="matric_search_input" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Search by student name or matric number (e.g. 220404001, CSC/2021/009)...">
-        </div>
-
-        <div class="att-filter-group col-actions">
-            <button type="submit" class="admin-action" style="min-height:42px;width:100%;text-align:center;justify-content:center">Search</button>
-            @if(array_filter($filters))
-                <a href="{{ route('admin.attendance', array_filter(['session_id' => $selectedSessionId, 'timetable_id' => $selectedTimetableId])) }}" class="admin-action ghost" style="min-height:42px;flex-shrink:0" title="Reset filters">Reset</a>
-            @endif
+        <div class="att-fg col-act">
+            <button class="admin-action" type="submit" style="min-height:38px;flex:1;justify-content:center">Filter</button>
+            <a class="admin-action ghost" href="{{ route('admin.attendance', ['session_id' => $selectedSessionId, 'tab' => $tab]) }}" style="min-height:38px">Reset</a>
         </div>
     </div>
 </form>
 
-{{-- ─── Overall Attendance Stats Strip ──────────────────────── --}}
-@php
-    $totalCand  = $summary['total_candidates'] ?? 0;
-    $totalPres  = $summary['total_present'] ?? 0;
-    $checkedIn  = $summary['checked_in'] ?? 0;
-    $submitted  = $summary['submitted'] ?? 0;
-    $flagged    = $summary['flagged'] ?? 0;
-    $yetToAppear= $summary['yet_to_appear'] ?? 0;
-    $submitRate = $summary['submit_rate'] ?? 0;
-@endphp
-
-<div class="att-stats-strip">
-    <div class="att-stat-cell total">
-        <span class="att-stat-label">Total Candidates</span>
-        <span class="att-stat-value">{{ number_format($totalCand) }}</span>
-        <span class="att-stat-sub">{{ $selectedTimetableId ? 'Enrolled on assessment roster' : 'Mapped in session records' }}</span>
+{{-- Context-Aware Operational KPI Strip --}}
+<div class="att-kpi-grid">
+    <div class="att-kpi-cell">
+        <span class="att-kpi-lbl">{{ $selectedTimetable ? 'Eligible Roster Candidates' : 'Tracked Attendance Records' }}</span>
+        <span class="att-kpi-val">{{ number_format($summary['total_candidates']) }}</span>
+        <span class="att-kpi-sub">
+            {{ $selectedTimetable ? $selectedTimetable->course_code . ' confirmed roster' : count($departmentDirectory) . ' department(s) active' }}
+        </span>
     </div>
-    <div class="att-stat-cell present">
-        <span class="att-stat-label">Total Present</span>
-        <span class="att-stat-value">{{ number_format($totalPres) }}</span>
-        <span class="att-stat-sub">Scanned into examination</span>
+    <div class="att-kpi-cell">
+        <span class="att-kpi-lbl">Present &amp; Writing</span>
+        <span class="att-kpi-val emerald">{{ number_format($summary['total_present']) }}</span>
+        <span class="att-kpi-sub">{{ number_format($summary['checked_in']) }} in hall &middot; {{ number_format($summary['yet_to_appear']) }} yet to appear</span>
     </div>
-    <div class="att-stat-cell checked">
-        <span class="att-stat-label">Checked In</span>
-        <span class="att-stat-value">{{ number_format($checkedIn) }}</span>
-        <span class="att-stat-sub">Currently writing paper</span>
+    <div class="att-kpi-cell">
+        <span class="att-kpi-lbl">Submission Progress</span>
+        <span class="att-kpi-val">{{ $pct }}%</span>
+        <span class="att-kpi-sub">{{ number_format($summary['submitted']) }}/{{ number_format($summary['total_present']) }} submitted @if($summary['flagged'] > 0)&middot; <strong style="color:var(--red)">{{ $summary['flagged'] }} flagged</strong>@endif</span>
     </div>
-    <div class="att-stat-cell submitted">
-        <span class="att-stat-label">Submitted</span>
-        <span class="att-stat-value">{{ number_format($submitted) }}</span>
-        <span class="att-stat-sub">Confirmed by examiner</span>
-    </div>
-    <div class="att-stat-cell pending">
-        <span class="att-stat-label">Yet to Appear</span>
-        <span class="att-stat-value">{{ number_format($yetToAppear) }}</span>
-        <span class="att-stat-sub">{{ $selectedTimetableId ? 'Roster candidates not arrived' : 'No scan recorded' }}</span>
-    </div>
-    @if($flagged > 0)
-    <div class="att-stat-cell flagged">
-        <span class="att-stat-label">Flagged</span>
-        <span class="att-stat-value">{{ number_format($flagged) }}</span>
-        <span class="att-stat-sub">Requires review</span>
-    </div>
-    @endif
-</div>
-
-@if($totalPres > 0)
-<div class="att-progress-card">
-    <div class="att-progress-head">
-        <span>Submission Completion Rate</span>
-        <span>{{ $submitRate }}% ({{ $submitted }} of {{ $totalPres }} present)</span>
-    </div>
-    <div class="att-progress-track">
-        <div class="att-progress-fill" style="width:{{ $submitRate }}%"></div>
-    </div>
-</div>
-@endif
-
-{{-- ─── Department -> Level -> Students Hierarchy ───────────── --}}
-<div class="att-tree-bar">
-    <div class="att-tree-title">
-        @if($selectedTimetable)
-            {{ $selectedTimetable->course_code }} &middot; {{ $selectedTimetable->course_title ?? 'Assessment' }} &mdash;
-        @endif
-        Institutional Hierarchy ({{ $totalDepartmentsCount }} Department{{ $totalDepartmentsCount !== 1 ? 's' : '' }} &middot; {{ $totalStudentsCount }} Student{{ $totalStudentsCount !== 1 ? 's' : '' }})
-    </div>
-    <div class="att-tree-actions">
-        <button type="button" class="admin-action ghost" id="expandAllBtn" style="font-size:11px;padding:4px 10px;min-height:30px">Expand All</button>
-        <button type="button" class="admin-action ghost" id="collapseAllBtn" style="font-size:11px;padding:4px 10px;min-height:30px">Collapse All</button>
+    <div class="att-kpi-cell">
+        <span class="att-kpi-lbl">Verification Scans</span>
+        <span class="att-kpi-val {{ ($verSum['repeated_scans'] + $verSum['rejected_scans']) > 0 ? 'amber' : '' }}">{{ number_format($verSum['total_scans']) }}</span>
+        <span class="att-kpi-sub">
+            {{ number_format($verSum['entry_scans'] ?? 0) }} entry &middot; {{ number_format($verSum['exit_scans'] ?? 0) }} exit
+            @if(($verSum['repeated_scans'] + $verSum['rejected_scans']) > 0)
+                &middot; <a href="{{ route('admin.attendance', array_merge($baseQuery, ['tab' => 'verification'])) }}" style="color:var(--red);font-weight:700;text-decoration:none">{{ $verSum['repeated_scans'] + $verSum['rejected_scans'] }} exceptions</a>
+            @endif
+        </span>
     </div>
 </div>
 
-@if(empty($hierarchy))
-    <section class="admin-section">
-        <div class="admin-section-body">
-            <div class="admin-empty" style="text-align:center;padding:40px 20px">
-                <div style="font-size:14px;font-weight:800;color:var(--ink-2);margin-bottom:6px">No Attendance Records Found</div>
-                <p style="font-size:12.5px;color:var(--ink-3);margin:0">No candidate records match the active session and applied filters. Clear filters or choose a different assessment.</p>
+@if($tab === 'hierarchy')
+    {{-- ─── TAB 1: Department -> Level -> Student Directory ─── --}}
+    @if(!empty($departmentDirectory) && ($activeDept === '' || count($departmentDirectory) > 1))
+        <section class="att-panel">
+            <div class="att-panel-head">
+                <h2>Departments Overview</h2>
+                <span>{{ count($departmentDirectory) }} department{{ count($departmentDirectory) !== 1 ? 's' : '' }} &middot; Select to drill down</span>
             </div>
+            <div class="att-table-wrap">
+                <table class="att-table att-table-responsive">
+                    <thead>
+                        <tr>
+                            <th>Department</th>
+                            <th>Academic Levels</th>
+                            <th>Assessments</th>
+                            <th>Present / Tracked</th>
+                            <th>Submission Rate</th>
+                            <th style="text-align:right">Drill-Down</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($departmentDirectory as $dir)
+                            <tr>
+                                <td class="att-td-primary">
+                                    <span class="att-stu-name">{{ $dir['department_name'] }}</span>
+                                    <span class="att-kpi-sub" style="margin-top:1px">{{ $dir['faculty'] ?: 'Institutional Faculty' }}</span>
+                                </td>
+                                <td data-label="Levels">
+                                    <div style="display:flex;gap:5px;flex-wrap:wrap">
+                                        @foreach($dir['levels'] as $lvl)
+                                            <a class="att-lvl-chip"
+                                               href="{{ route('admin.attendance', array_filter(['session_id' => $selectedSessionId ?: null, 'timetable_id' => $selectedTimetableId ?: null, 'department' => $dir['department_name'], 'level' => $lvl['raw_level']])) }}">
+                                                {{ $lvl['level_key'] }} ({{ $lvl['total'] }})
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                </td>
+                                <td data-label="Assessments">
+                                    <strong>{{ $dir['assessments_count'] ?? 0 }}</strong>
+                                    @if(!empty($dir['assessment_codes']))
+                                        <span class="att-kpi-sub mono">{{ implode(', ', array_slice($dir['assessment_codes'], 0, 2)) }}{{ count($dir['assessment_codes']) > 2 ? '…' : '' }}</span>
+                                    @endif
+                                </td>
+                                <td data-label="Present">
+                                    <strong>{{ number_format($dir['total_present']) }} / {{ number_format($dir['total_candidates']) }}</strong>
+                                    @if($dir['needs_attention'])
+                                        <span class="att-kpi-sub" style="color:var(--amber);font-weight:700">{{ $dir['checked_in'] }} still writing</span>
+                                    @endif
+                                </td>
+                                <td data-label="Submitted">
+                                    <span class="mono" style="font-weight:800;margin-right:6px">{{ $dir['submit_rate'] }}%</span>
+                                    <span class="att-mini-track"><span class="att-mini-fill" style="width:{{ $dir['submit_rate'] }}%"></span></span>
+                                </td>
+                                <td style="text-align:right">
+                                    <a class="admin-action ghost" style="min-height:30px;padding:0 10px;font-size:11.5px"
+                                       href="{{ route('admin.attendance', array_filter(['session_id' => $selectedSessionId ?: null, 'timetable_id' => $selectedTimetableId ?: null, 'department' => $dir['department_name']])) }}">
+                                        Open Dept &rarr;
+                                    </a>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    @endif
+
+    @if($activeDept !== '' && !empty($departmentLevels))
+        <div class="att-level-tabs" role="navigation" aria-label="Academic levels in {{ $activeDept }}">
+            <a class="att-level-tab {{ $activeLevel === '' ? 'active' : '' }}"
+               href="{{ route('admin.attendance', array_filter(['session_id' => $selectedSessionId ?: null, 'timetable_id' => $selectedTimetableId ?: null, 'department' => $activeDept])) }}">
+                All Levels
+            </a>
+            @foreach($departmentLevels as $dl)
+                @php $isCurLvl = $activeLevel !== '' && ((string) $activeLevel === (string) $dl['raw_level']); @endphp
+                <a class="att-level-tab {{ $isCurLvl ? 'active' : '' }}"
+                   href="{{ route('admin.attendance', array_filter(['session_id' => $selectedSessionId ?: null, 'timetable_id' => $selectedTimetableId ?: null, 'department' => $activeDept, 'level' => $dl['raw_level']])) }}">
+                    {{ $dl['level_label'] }}
+                    <span class="att-ws-count">{{ $dl['submitted'] }}/{{ $dl['total'] }}</span>
+                </a>
+            @endforeach
+        </div>
+    @endif
+
+    @forelse($hierarchy as $deptName => $deptData)
+        @foreach($deptData['levels'] as $lvlKey => $lvlData)
+            <section class="att-panel">
+                <div class="att-panel-head">
+                    <div>
+                        <h2>{{ $deptName }} &middot; {{ $lvlData['level_label'] }}</h2>
+                        <span>{{ $lvlData['summary']['total_candidates'] }} candidate{{ $lvlData['summary']['total_candidates'] === 1 ? '' : 's' }} &middot; {{ $lvlData['summary']['submitted'] }} submitted &middot; {{ $lvlData['summary']['checked_in'] }} checked in</span>
+                    </div>
+                    <a class="admin-action ghost" style="min-height:28px;padding:0 10px;font-size:11px"
+                       href="{{ route('admin.attendance', ['session_id' => $selectedSessionId, 'department' => $deptName, 'level' => $lvlData['raw_level'] ?? $lvlKey, 'tab' => 'verification']) }}">
+                        View Scans &rarr;
+                    </a>
+                </div>
+                <div class="att-table-wrap">
+                    <table class="att-table att-table-responsive">
+                        <thead>
+                            <tr>
+                                <th>Student</th>
+                                <th>Assessment</th>
+                                <th>Check-in / Verification</th>
+                                <th>Status</th>
+                                <th style="text-align:right">Inspect</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($lvlData['students'] as $st)
+                                @php
+                                    $initials = collect(explode(' ', trim((string) ($st['full_name'] ?? 'ST'))))->filter()->take(2)->map(fn($w) => strtoupper(substr($w, 0, 1)))->implode('') ?: 'ST';
+                                    $scanList = $st['scans'] ?? [];
+                                    $entryScan = collect($scanList)->first(fn ($sc) => $sc['decision'] === 'APPROVED' && !in_array(strtolower((string) ($sc['scan_classification'] ?? '')), ['departure', 'exit', 'late_exit', 'submission'], true));
+                                    $exitScan = collect($scanList)->first(fn ($sc) => $sc['decision'] === 'APPROVED' && in_array(strtolower((string) ($sc['scan_classification'] ?? '')), ['departure', 'exit', 'late_exit', 'submission'], true));
+                                    $excpCount = collect($scanList)->whereIn('decision', ['DUPLICATE', 'REJECTED'])->count();
+                                    $recUrl = route('admin.students.show', array_filter([
+                                        'student'      => $st['matric_no'],
+                                        'from'         => 'attendance',
+                                        'session_id'   => $selectedSessionId ?: null,
+                                        'timetable_id' => $selectedTimetableId ?: null,
+                                        'department'   => $activeDept ?: $deptName,
+                                        'level'        => $activeLevel ?: ($st['level'] ?? null),
+                                        'q'            => $filters['q'] ?? null,
+                                    ], fn ($v) => $v !== null && $v !== ''));
+                                @endphp
+                                <tr>
+                                    <td class="att-td-primary">
+                                        <div class="att-stu-cell">
+                                            <span class="att-stu-avatar">
+                                                {{ $initials }}
+                                                @if(!empty($st['profile_photo_path']))
+                                                    <img src="/photo-thumb/{{ ltrim($st['profile_photo_path'], '/') }}" alt="" onerror="this.remove()">
+                                                @endif
+                                            </span>
+                                            <div style="min-width:0">
+                                                <span class="att-stu-name">{{ $st['full_name'] }}</span>
+                                                <span class="att-stu-matric">{{ $st['matric_no'] }}</span>
+                                                @if(!$st['is_registry_verified'])
+                                                    <span style="font-size:10px;color:var(--red);font-weight:700;margin-left:4px">Registry Unverified</span>
+                                                @endif
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td data-label="Assessment">
+                                        @if(!empty($st['course_code']))
+                                            <strong class="mono">{{ $st['course_code'] }}</strong>
+                                            @if(!empty($st['exam_date']))
+                                                <span class="att-kpi-sub">{{ \Carbon\Carbon::parse($st['exam_date'])->format('d M') }}</span>
+                                            @endif
+                                        @else
+                                            <span class="att-kpi-sub">Session summary</span>
+                                        @endif
+                                        @if(!empty($st['candidate_type']))
+                                            <span class="att-kpi-sub">{{ ucfirst(str_replace('_', ' ', (string) $st['candidate_type'])) }}</span>
+                                        @endif
+                                        @if(($st['checkin_method'] ?? '') === 'assisted')
+                                            <span class="att-kpi-sub" style="color:var(--amber);font-weight:700">Assisted: {{ $st['assisted_reason'] ?: 'Manual' }}</span>
+                                        @endif
+                                    </td>
+                                    <td data-label="Verification">
+                                        <div style="font-size:12px">
+                                            @if(!empty($st['checked_in_at']))
+                                                <span>In: <strong class="mono">{{ \Carbon\Carbon::parse($st['checked_in_at'])->format('H:i') }}</strong></span>
+                                            @elseif($entryScan)
+                                                <span>Scan In: <strong class="mono">{{ \Carbon\Carbon::parse($entryScan['timestamp'])->format('H:i') }}</strong></span>
+                                            @else
+                                                <span style="color:var(--ink-4)">No entry</span>
+                                            @endif
+                                            @if(!empty($st['submitted_at']))
+                                                &middot; <span style="color:var(--emerald)">Out: <strong class="mono">{{ \Carbon\Carbon::parse($st['submitted_at'])->format('H:i') }}</strong></span>
+                                            @elseif($exitScan)
+                                                &middot; <span style="color:var(--emerald)">Exit: <strong class="mono">{{ \Carbon\Carbon::parse($exitScan['timestamp'])->format('H:i') }}</strong></span>
+                                            @endif
+                                        </div>
+                                        @if($excpCount > 0)
+                                            <span class="att-kpi-sub" style="color:var(--red);font-weight:700">{{ $excpCount }} repeated/rejected scan{{ $excpCount === 1 ? '' : 's' }}</span>
+                                        @endif
+                                    </td>
+                                    <td data-label="Status">
+                                        <span class="att-badge {{ $st['status'] }}">{{ $st['status_label'] }}</span>
+                                    </td>
+                                    <td style="text-align:right">
+                                        <a class="admin-action ghost" href="{{ $recUrl }}" style="min-height:30px;padding:0 10px;font-size:11.5px">Record &amp; Activity</a>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endforeach
+    @empty
+        <section class="att-panel" style="padding:36px 20px;text-align:center">
+            <strong style="display:block;color:var(--ink);font-size:14px">No Attendance Records Found</strong>
+            <span style="display:block;margin-top:4px;font-size:12.5px;color:var(--ink-3)">Adjust your filters or select an assessment with check-ins.</span>
+        </section>
+    @endforelse
+
+@elseif($tab === 'assessments')
+    {{-- ─── TAB 2: Overall Examination Summary + Course-Level Attendance ─── --}}
+    @if(!empty($examinationOverview))
+    <section class="att-panel" style="margin-bottom:16px">
+        <div class="att-panel-head">
+            <div>
+                <h2>Examination Arrangements Summary</h2>
+                <span>Distinguishes unique students enrolled across an examination from total course seat registrations</span>
+            </div>
+            @if(!empty($filters['examination_id']))
+                <a class="admin-action ghost" style="min-height:28px;padding:0 10px;font-size:11px"
+                   href="{{ route('admin.attendance', ['session_id' => $selectedSessionId, 'tab' => 'assessments']) }}">Show All Courses</a>
+            @endif
+        </div>
+        <div class="att-table-wrap">
+            <table class="att-table att-table-responsive">
+                <thead>
+                    <tr>
+                        <th>Examination</th>
+                        <th>Courses</th>
+                        <th>Unique Students</th>
+                        <th>Course Registrations</th>
+                        <th>Attendance</th>
+                        <th>Scans</th>
+                        <th style="text-align:right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($examinationOverview as $exRow)
+                        <tr>
+                            <td class="att-td-primary">
+                                <span class="att-stu-name"><span class="mono" style="color:var(--navy)">{{ $exRow['reference_code'] }}</span> &middot; {{ $exRow['title'] }}</span>
+                            </td>
+                            <td data-label="Courses"><strong class="mono">{{ $exRow['courses_count'] }}</strong> <span style="font-size:11px;color:var(--ink-3)">({{ $exRow['confirmed_courses'] }} conf.)</span></td>
+                            <td data-label="Unique Students"><strong class="mono">{{ number_format($exRow['unique_students']) }}</strong> <span style="font-size:11px;color:var(--ink-3)">distinct</span></td>
+                            <td data-label="Registrations"><span class="mono">{{ number_format($exRow['total_course_registrations']) }}</span></td>
+                            <td data-label="Attendance"><strong class="mono">{{ $exRow['unique_present'] }}</strong> unique &middot; <span class="mono">{{ $exRow['total_course_attendances'] }}</span> check-ins</td>
+                            <td data-label="Scans"><span class="mono">{{ $exRow['entry_scans'] }} in</span> &middot; <span class="mono">{{ $exRow['exit_scans'] }} out</span></td>
+                            <td style="text-align:right;white-space:nowrap">
+                                <a class="admin-action ghost" style="min-height:28px;padding:0 9px;font-size:11px" href="{{ route('admin.attendance', ['session_id' => $selectedSessionId, 'tab' => 'assessments', 'examination_id' => $exRow['id']]) }}">Filter Courses</a>
+                                <a class="admin-action ghost" style="min-height:28px;padding:0 9px;font-size:11px" href="{{ route('admin.examinations.show', $exRow['id']) }}">Workspace</a>
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
         </div>
     </section>
-@else
+    @endif
 
-<div class="att-hierarchy" id="attendanceHierarchyTree">
-    @foreach($hierarchy as $deptName => $deptData)
-        @php
-            $dSum = $deptData['summary'];
-            $isUnmappedDept = ($deptName === 'Unmapped / External Registry');
-        @endphp
-        <div class="att-dept-node" data-dept="{{ strtolower($deptName) }}">
-            {{-- Department Header (Expand/Collapse) --}}
-            <div class="att-dept-head" onclick="toggleDeptNode(this)">
-                <div class="att-dept-left">
-                    <span class="att-dept-chevron" aria-hidden="true">&dtrif;</span>
-                    <div class="att-dept-icon">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="4" y="2" width="16" height="20" rx="2" ry="2"/>
-                            <path d="M9 22v-4h6v4"/>
-                            <path d="M8 6h.01M16 6h.01M8 10h.01M16 10h.01M8 14h.01M16 14h.01"/>
-                        </svg>
-                    </div>
-                    <div class="att-dept-title-wrap">
-                        <h2 class="att-dept-title">{{ $deptName }}</h2>
-                        <div class="att-dept-sub">
-                            @if($deptData['department_code'])
-                                Code {{ $deptData['department_code'] }} &middot;
-                            @endif
-                            @if($deptData['faculty'])
-                                {{ $deptData['faculty'] }} &middot;
-                            @endif
-                            {{ count($deptData['levels']) }} Academic Level{{ count($deptData['levels']) !== 1 ? 's' : '' }}
-                        </div>
+    <section class="att-panel">
+        <div class="att-panel-head">
+            <h2>Assessment Attendance &amp; Scan Overview</h2>
+            <span>Roster eligibility vs. actual check-in, submission, and scan logs</span>
+        </div>
+        <div class="att-table-wrap">
+            <table class="att-table att-table-responsive">
+                <thead>
+                    <tr>
+                        <th>Assessment</th>
+                        <th>Department &amp; Level</th>
+                        <th>Eligible</th>
+                        <th>Present / Submitted</th>
+                        <th>Verification Scans</th>
+                        <th style="text-align:right">Inspect</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($assOverview['assessments'] as $row)
+                        <tr>
+                            <td class="att-td-primary">
+                                <span class="att-stu-name"><span class="mono" style="color:var(--navy)">{{ $row['course_code'] }}</span> &middot; {{ $row['course_title'] ?: 'Course title pending' }}</span>
+                                <span class="att-kpi-sub">
+                                    {{ \Carbon\Carbon::parse($row['exam_date'])->format('d M Y') }} &middot; {{ substr((string) $row['start_time'], 0, 5) }} &middot; {{ $row['venue'] }}
+                                    @if(!empty($row['examination_reference']))
+                                        &middot; <a href="{{ route('admin.examinations.show', $row['examination_id']) }}" style="color:var(--navy);font-weight:700;text-decoration:none">{{ $row['examination_reference'] }}</a>
+                                    @endif
+                                </span>
+                            </td>
+                            <td data-label="Dept / Level">
+                                <strong>{{ $row['department'] }}</strong>
+                                <span class="att-kpi-sub">{{ $row['level'] }} Level &middot; Register: {{ ucfirst($row['register_status']) }}</span>
+                            </td>
+                            <td data-label="Eligible" class="mono"><strong>{{ number_format($row['eligible']) }}</strong></td>
+                            <td data-label="Attendance">
+                                <strong class="mono">{{ $row['present'] }}</strong> present &middot; <strong class="mono" style="color:var(--emerald)">{{ $row['submitted'] }}</strong> sub
+                                @if($row['yet_to_appear'] > 0)
+                                    <span class="att-kpi-sub">{{ $row['yet_to_appear'] }} absent</span>
+                                @endif
+                            </td>
+                            <td data-label="Scans">
+                                <span class="mono">{{ $row['entry_scans'] }} in</span> &middot;
+                                <span class="mono">{{ $row['exit_scans'] }} out</span>
+                                @if($row['duplicate_scans'] + $row['rejected_scans'] > 0)
+                                    <span class="att-kpi-sub" style="color:var(--red);font-weight:700">{{ $row['duplicate_scans'] }} dup &middot; {{ $row['rejected_scans'] }} rej</span>
+                                @endif
+                            </td>
+                            <td style="text-align:right">
+                                <div style="display:inline-flex;gap:6px;flex-wrap:wrap">
+                                    <a class="admin-action ghost" style="min-height:28px;padding:0 9px;font-size:11px"
+                                       href="{{ route('admin.attendance', ['session_id' => $selectedSessionId, 'timetable_id' => $row['id'], 'tab' => 'hierarchy']) }}">
+                                        Candidates
+                                    </a>
+                                    <a class="admin-action ghost" style="min-height:28px;padding:0 9px;font-size:11px"
+                                       href="{{ route('admin.attendance', ['session_id' => $selectedSessionId, 'timetable_id' => $row['id'], 'tab' => 'verification']) }}">
+                                        Scans
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="6" style="text-align:center;padding:30px;color:var(--ink-3)">No assessments match your current session or filters.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+@elseif($tab === 'verification')
+    {{-- ─── TAB 3: Integrated Department -> Level -> Assessment -> Student -> Scans ─── --}}
+    @php $verHierarchy = $verificationData['hierarchy'] ?? []; @endphp
+    @forelse($verHierarchy as $deptName => $deptData)
+        @foreach($deptData['levels'] as $lvlKey => $lvlData)
+            <section class="att-panel">
+                <div class="att-panel-head">
+                    <div>
+                        <h2>{{ $deptName }} &middot; {{ $lvlData['level_label'] }}</h2>
+                        <span>{{ $lvlData['summary']['total_students'] }} student{{ $lvlData['summary']['total_students'] === 1 ? '' : 's' }} &middot; {{ $lvlData['summary']['total_scans'] }} scan{{ $lvlData['summary']['total_scans'] === 1 ? '' : 's' }} ({{ $lvlData['summary']['entry_scans'] ?? 0 }} entry &middot; {{ $lvlData['summary']['exit_scans'] ?? 0 }} exit &middot; {{ $lvlData['summary']['repeated_scans'] }} repeated &middot; {{ $lvlData['summary']['rejected_scans'] }} rejected)</span>
                     </div>
                 </div>
-                <div class="att-dept-badges">
-                    <span class="att-pill candidates">{{ $dSum['total_candidates'] }} Candidates</span>
-                    @if($dSum['checked_in'] > 0)
-                        <span class="att-pill checked-in">{{ $dSum['checked_in'] }} In</span>
-                    @endif
-                    @if($dSum['submitted'] > 0)
-                        <span class="att-pill submitted">{{ $dSum['submitted'] }} Submitted</span>
-                    @endif
-                    @if($dSum['yet_to_appear'] > 0)
-                        <span class="att-pill pending">{{ $dSum['yet_to_appear'] }} Pending</span>
-                    @endif
-                    @if($dSum['flagged'] > 0)
-                        <span class="att-pill flagged">{{ $dSum['flagged'] }} Flagged</span>
-                    @endif
-                </div>
-            </div>
 
-            {{-- Department Body (Levels) --}}
-            <div class="att-dept-body">
-                @foreach($deptData['levels'] as $levelKey => $levelData)
-                    @php
-                        $lSum = $levelData['summary'];
-                    @endphp
-                    <div class="att-level-node" data-level="{{ strtolower($levelKey) }}">
-                        {{-- Level Header (Expand/Collapse) --}}
-                        <div class="att-level-head" onclick="toggleLevelNode(this)">
-                            <div class="att-level-left">
-                                <span class="att-level-chevron" aria-hidden="true">&dtrif;</span>
-                                <span class="att-level-badge-code">{{ $levelKey }}</span>
-                                <span class="att-level-title">{{ $levelData['level_label'] }}</span>
-                            </div>
-                            <div class="att-level-badges">
-                                <span class="att-pill candidates" style="font-size:10px">{{ $lSum['total_candidates'] }} Students</span>
-                                @if($lSum['checked_in'] > 0)
-                                    <span class="att-pill checked-in" style="font-size:10px">{{ $lSum['checked_in'] }} In</span>
-                                @endif
-                                @if($lSum['submitted'] > 0)
-                                    <span class="att-pill submitted" style="font-size:10px">{{ $lSum['submitted'] }} Sub</span>
-                                @endif
-                                @if($lSum['yet_to_appear'] > 0)
-                                    <span class="att-pill pending" style="font-size:10px">{{ $lSum['yet_to_appear'] }} Absent</span>
-                                @endif
-                            </div>
+                @foreach($lvlData['assessments'] ?? [] as $assess)
+                    <div style="border-top:1px solid var(--line);background:rgba(245,245,242,.55);padding:9px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                        <div>
+                            <strong class="mono" style="color:var(--navy);font-size:12.5px">{{ $assess['course_code'] }}</strong>
+                            <span style="font-size:12.5px;font-weight:700;color:var(--ink);margin-left:6px">{{ $assess['course_title'] }}</span>
+                            @if(!empty($assess['venue']))<span style="font-size:11.5px;color:var(--ink-3);margin-left:6px">&middot; {{ $assess['venue'] }}</span>@endif
                         </div>
+                        <span style="font-size:11px;color:var(--ink-3);font-weight:700">
+                            {{ $assess['summary']['students'] }} student{{ $assess['summary']['students'] === 1 ? '' : 's' }} &middot;
+                            {{ $assess['summary']['scans'] }} event{{ $assess['summary']['scans'] === 1 ? '' : 's' }}
+                        </span>
+                    </div>
 
-                        {{-- Level Body (Students List) --}}
-                        <div class="att-level-body">
-                            @foreach($levelData['students'] as $st)
-                                @php
-                                    $stStatus = $st['status'];
-                                    $stMatric = $st['matric_no'];
-                                    $stScansCount = count($st['scans'] ?? []);
-                                @endphp
-                                <div class="att-student-card status-{{ $stStatus }}" id="student-card-{{ preg_replace('/[^a-zA-Z0-9]/', '', $stMatric) }}" data-matric="{{ strtolower($stMatric) }}" data-name="{{ strtolower($st['full_name']) }}">
-                                    <div class="att-student-main">
-                                        <div class="att-student-identity">
-                                            <div class="att-student-avatar-wrap">
-                                                <x-student-photo
-                                                    :student="$st"
-                                                    :name="$st['full_name']"
-                                                    :photoPath="$st['profile_photo_path'] ?? null"
-                                                    size="profile"
-                                                />
-                                            </div>
-                                            <div class="att-student-details">
-                                                <div class="att-student-name">
-                                                    {{ $st['full_name'] }}
-                                                    @if(!$st['is_registry_verified'])
-                                                        <span class="att-tag unmapped" title="Not found in Official Student Registry">Unmapped</span>
-                                                    @endif
-                                                </div>
-                                                <div class="att-student-meta">
-                                                    <span class="att-student-matric">{{ $stMatric }}</span>
-                                                    <span>&middot;</span>
-                                                    <span class="att-tag {{ $st['candidate_type'] }}">{{ ucfirst(str_replace('_', ' ', $st['candidate_type'])) }}</span>
-                                                    @if(!$selectedTimetableId && !empty($st['course_code']))
-                                                        <span>&middot;</span>
-                                                        <span style="font-weight:700;color:var(--navy)">{{ $st['course_code'] }}</span>
-                                                        @if(!empty($st['exam_date']))
-                                                            <span style="color:var(--ink-4)">({{ \Carbon\Carbon::parse($st['exam_date'])->format('d M') }})</span>
-                                                        @endif
-                                                    @endif
-                                                </div>
-                                            </div>
+                    @foreach($assess['students'] as $st)
+                        <div style="border-top:1px solid var(--line);padding:12px 16px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+                                <div>
+                                    <strong style="font-size:13px;color:var(--ink)">{{ $st['full_name'] }}</strong>
+                                    <span class="mono" style="font-size:11.5px;color:var(--navy);font-weight:700;margin-left:6px">{{ $st['matric_no'] }}</span>
+                                    <span style="font-size:11px;color:var(--ink-4);margin-left:6px">&middot; {{ count($st['scans']) }} scan{{ count($st['scans']) === 1 ? '' : 's' }}</span>
+                                </div>
+                                @if(!str_starts_with($st['matric_no'], 'Unknown'))
+                                    <a class="admin-action ghost" style="min-height:26px;padding:0 9px;font-size:11px"
+                                       href="{{ route('admin.students.show', ['student' => $st['matric_no'], 'from' => 'attendance', 'tab' => 'verification', 'department' => $activeDept ?: $deptName, 'level' => $st['level'] ?? null]) }}">
+                                        Student Activity
+                                    </a>
+                                @endif
+                            </div>
+
+                            <div style="display:grid;gap:6px">
+                                @foreach($st['scans'] as $sc)
+                                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg)">
+                                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                                            <span class="att-badge {{ $sc['decision'] }}">{{ $sc['decision'] === 'DUPLICATE' ? 'Repeated' : $sc['decision'] }}</span>
+                                            <strong style="font-size:12px;color:var(--ink)">{{ $sc['scan_direction'] ?? ucfirst((string) ($sc['scan_classification'] ?? 'regular')) }}</strong>
+                                            <span class="mono" style="font-size:11.5px;color:var(--ink-3)">{{ \Carbon\Carbon::parse($sc['timestamp'])->format('d M Y, H:i:s') }}</span>
                                         </div>
-
-                                        <div class="att-student-right">
-                                            <span class="att-status-badge {{ $stStatus }}">
-                                                {{ $st['status_label'] }}
-                                            </span>
-                                            <div class="att-student-times">
-                                                @if($st['checked_in_at'])
-                                                    <span>In: {{ \Carbon\Carbon::parse($st['checked_in_at'])->format('H:i') }}</span>
-                                                @endif
-                                                @if($st['submitted_at'])
-                                                    <br><span>Out: {{ \Carbon\Carbon::parse($st['submitted_at'])->format('H:i') }}</span>
-                                                @endif
-                                                @if(!$st['checked_in_at'] && !$st['submitted_at'])
-                                                    <span style="color:var(--ink-4)">Not scanned</span>
-                                                @endif
-                                            </div>
-                                            @if($stScansCount > 0)
-                                                <button type="button" class="admin-action ghost" onclick="toggleStudentScans('scans-{{ preg_replace('/[^a-zA-Z0-9]/', '', $stMatric) }}')" style="font-size:10px;min-height:24px;padding:2px 8px;margin-top:2px">
-                                                    Trace ({{ $stScansCount }})
-                                                </button>
+                                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3)">
+                                            <span>By {{ $sc['examiner_name'] }}</span>
+                                            @if(!empty($sc['rejection_reason']))
+                                                <span style="color:var(--red);font-weight:700">Reason: {{ str_replace('_', ' ', $sc['rejection_reason']) }}</span>
                                             @endif
+                                            <a class="admin-action ghost" style="min-height:24px;padding:0 8px;font-size:10.5px"
+                                               href="{{ route('admin.scan-logs.show', $sc['log_id']) }}">
+                                                Trace #{{ $sc['log_id'] }}
+                                            </a>
                                         </div>
                                     </div>
-
-                                    {{-- Assisted Check-in Reason if applied --}}
-                                    @if($st['checkin_method'] === 'assisted')
-                                        <div class="att-assisted-box">
-                                            <span><strong>Assisted Check-In:</strong> {{ $st['assisted_reason'] ?? 'Manual clearance' }}</span>
-                                            @if($st['assisted_notes'])
-                                                <span style="color:var(--ink-3)">&mdash; {{ $st['assisted_notes'] }}</span>
-                                            @endif
-                                            @if($st['entry_examiner_name'])
-                                                <span style="font-weight:700">Cleared by {{ $st['entry_examiner_name'] }}</span>
-                                            @endif
-                                        </div>
-                                    @endif
-
-                                    {{-- Expandable Verification Scan Trail for this specific student --}}
-                                    @if($stScansCount > 0)
-                                        <div class="att-scans-tray" id="scans-{{ preg_replace('/[^a-zA-Z0-9]/', '', $stMatric) }}" style="display:none">
-                                            <div class="att-scans-tray-head">
-                                                <span>Verification Scans for {{ $stMatric }} ({{ $stScansCount }} event{{ $stScansCount !== 1 ? 's' : '' }})</span>
-                                                <a href="{{ route('admin.scan-logs', ['q' => $stMatric]) }}" style="font-size:10.5px;color:var(--navy);text-decoration:none;font-weight:700">Detailed Logs &rarr;</a>
-                                            </div>
-                                            <div class="att-scan-list">
-                                                @foreach($st['scans'] as $sc)
-                                                    <div class="att-scan-item">
-                                                        <div style="display:flex;align-items:center;gap:6px">
-                                                            <span class="att-scan-decision {{ $sc['decision'] }}">{{ $sc['decision'] === 'DUPLICATE' ? 'Repeated' : $sc['decision'] }}</span>
-                                                            <span style="font-weight:600;color:var(--navy)">{{ ucfirst($sc['scan_classification']) }}</span>
-                                                            <span style="color:var(--ink-4)">&middot;</span>
-                                                            <span style="font-family:'JetBrains Mono',monospace;color:var(--ink-3)">{{ \Carbon\Carbon::parse($sc['timestamp'])->format('H:i:s') }}</span>
-                                                        </div>
-                                                        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3)">
-                                                            <span>By {{ $sc['examiner_name'] }}</span>
-                                                            @if($sc['rejection_reason'])
-                                                                <span style="color:var(--red);font-weight:600">({{ $sc['rejection_reason'] }})</span>
-                                                            @endif
-                                                        </div>
-                                                    </div>
-                                                @endforeach
-                                            </div>
-                                        </div>
-                                    @endif
-                                </div>
-                            @endforeach
+                                @endforeach
+                            </div>
                         </div>
-                    </div>
+                    @endforeach
                 @endforeach
-            </div>
+            </section>
+        @endforeach
+    @empty
+        <section class="att-panel" style="padding:36px 20px;text-align:center">
+            <strong style="display:block;color:var(--ink);font-size:14px">No Verification Scans Found</strong>
+            <span style="display:block;margin-top:4px;font-size:12.5px;color:var(--ink-3)">No verification scans match the selected filters.</span>
+        </section>
+    @endforelse
+
+@else
+    {{-- ─── TAB 4: Chronological Scan Event Feed ─── --}}
+    <section class="att-panel">
+        <div class="att-panel-head">
+            <h2>Chronological Verification Feed</h2>
+            <span>{{ $verificationLogs->total() }} event{{ $verificationLogs->total() === 1 ? '' : 's' }} newest first</span>
         </div>
-    @endforeach
-</div>
-
+        <div class="att-table-wrap">
+            <table class="att-table att-table-responsive">
+                <thead>
+                    <tr>
+                        <th>Timestamp</th>
+                        <th>Student</th>
+                        <th>Course</th>
+                        <th>Outcome &amp; Type</th>
+                        <th>Examiner</th>
+                        <th style="text-align:right">Trace</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($verificationLogs as $log)
+                        @php
+                            $cls = strtolower((string) ($log->scan_classification ?? 'regular'));
+                            $dir = ($log->decision === 'APPROVED' && in_array($cls, ['departure', 'exit', 'late_exit', 'submission'], true)) ? 'Exit' : ($log->decision === 'APPROVED' ? 'Entry' : ucfirst($cls));
+                        @endphp
+                        <tr>
+                            <td class="att-td-primary mono" style="font-size:11.5px;color:var(--ink-2)">{{ $log->timestamp }}</td>
+                            <td data-label="Student">
+                                <strong>{{ $log->student_name ?? 'Unavailable' }}</strong>
+                                <span class="att-kpi-sub mono">{{ $log->matric_no ?? '—' }}</span>
+                            </td>
+                            <td data-label="Course">
+                                <strong class="mono">{{ $log->course_code ?? '—' }}</strong>
+                            </td>
+                            <td data-label="Outcome">
+                                <span class="att-badge {{ $log->decision }}">{{ $log->decision === 'DUPLICATE' ? 'Repeated' : $log->decision }}</span>
+                                <span style="font-size:11.5px;color:var(--ink-3);margin-left:4px">{{ $dir }}</span>
+                            </td>
+                            <td data-label="Examiner">{{ $log->examiner_name ?? $log->examiner_username ?? '—' }}</td>
+                            <td style="text-align:right">
+                                <a class="admin-action ghost" style="min-height:28px;padding:0 9px;font-size:11px" href="{{ route('admin.scan-logs.show', $log->log_id) }}">Trace &rarr;</a>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="6" style="text-align:center;padding:30px;color:var(--ink-3)">No scan records available.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        @if($verificationLogs->hasPages())
+            <div style="padding:12px 16px;border-top:1px solid var(--line)">{{ $verificationLogs->links() }}</div>
+        @endif
+    </section>
 @endif
-@endif
-
-@push('admin-scripts')
-<script>
-(function() {
-    // ── Toggle Single Department Node ──────────────────
-    window.toggleDeptNode = function(headEl) {
-        const node = headEl.closest('.att-dept-node');
-        if (node) {
-            node.classList.toggle('collapsed');
-        }
-    };
-
-    // ── Toggle Single Level Node ───────────────────────
-    window.toggleLevelNode = function(headEl) {
-        const node = headEl.closest('.att-level-node');
-        if (node) {
-            node.classList.toggle('collapsed');
-        }
-    };
-
-    // ── Toggle Student Verification Scans Tray ─────────
-    window.toggleStudentScans = function(trayId) {
-        const tray = document.getElementById(trayId);
-        if (tray) {
-            tray.style.display = (tray.style.display === 'none' || tray.style.display === '') ? 'block' : 'none';
-        }
-    };
-
-    // ── Master Expand / Collapse Controls ──────────────
-    const expandAllBtn = document.getElementById('expandAllBtn');
-    const collapseAllBtn = document.getElementById('collapseAllBtn');
-    const toggleAllTreeBtn = document.getElementById('toggleAllTreeBtn');
-
-    function setAllNodesState(collapse) {
-        document.querySelectorAll('.att-dept-node').forEach(function(el) {
-            if (collapse) el.classList.add('collapsed');
-            else el.classList.remove('collapsed');
-        });
-        document.querySelectorAll('.att-level-node').forEach(function(el) {
-            if (collapse) el.classList.add('collapsed');
-            else el.classList.remove('collapsed');
-        });
-        if (toggleAllTreeBtn) {
-            toggleAllTreeBtn.textContent = collapse ? 'Expand All' : 'Collapse All';
-        }
-    }
-
-    if (expandAllBtn) {
-        expandAllBtn.addEventListener('click', function() { setAllNodesState(false); });
-    }
-    if (collapseAllBtn) {
-        collapseAllBtn.addEventListener('click', function() { setAllNodesState(true); });
-    }
-    if (toggleAllTreeBtn) {
-        toggleAllTreeBtn.addEventListener('click', function() {
-            const hasCollapsed = document.querySelector('.att-dept-node.collapsed');
-            setAllNodesState(!hasCollapsed);
-        });
-    }
-
-    // ── Fast Client-Side Candidate Search & Highlight ──
-    const searchInput = document.getElementById('matric_search_input');
-    if (searchInput) {
-        searchInput.addEventListener('input', function() {
-            const term = this.value.trim().toLowerCase();
-            if (!term) {
-                // Restore all cards visibility
-                document.querySelectorAll('.att-student-card').forEach(function(c) {
-                    c.style.display = '';
-                });
-                document.querySelectorAll('.att-level-node').forEach(function(l) {
-                    l.style.display = '';
-                });
-                document.querySelectorAll('.att-dept-node').forEach(function(d) {
-                    d.style.display = '';
-                });
-                return;
-            }
-
-            // Filter student cards
-            document.querySelectorAll('.att-student-card').forEach(function(card) {
-                const matric = card.getAttribute('data-matric') || '';
-                const name = card.getAttribute('data-name') || '';
-                const matches = matric.includes(term) || name.includes(term);
-                card.style.display = matches ? '' : 'none';
-
-                if (matches) {
-                    // Auto-expand parent level and department
-                    const levelNode = card.closest('.att-level-node');
-                    if (levelNode) levelNode.classList.remove('collapsed');
-                    const deptNode = card.closest('.att-dept-node');
-                    if (deptNode) deptNode.classList.remove('collapsed');
-                }
-            });
-
-            // Hide levels that have no visible students
-            document.querySelectorAll('.att-level-node').forEach(function(levelNode) {
-                const visibleStudents = levelNode.querySelectorAll('.att-student-card:not([style*="display: none"])');
-                levelNode.style.display = visibleStudents.length > 0 ? '' : 'none';
-            });
-
-            // Hide departments that have no visible levels
-            document.querySelectorAll('.att-dept-node').forEach(function(deptNode) {
-                const visibleLevels = deptNode.querySelectorAll('.att-level-node:not([style*="display: none"])');
-                deptNode.style.display = visibleLevels.length > 0 ? '' : 'none';
-            });
-        });
-    }
-})();
-</script>
-@endpush
 @endsection

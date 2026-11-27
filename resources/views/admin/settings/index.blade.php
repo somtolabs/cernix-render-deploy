@@ -75,11 +75,11 @@
         display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px;
         font-size:11px; font-weight:900; letter-spacing:.03em; white-space:nowrap;
     }
-    .st-pill.green  { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .st-pill.amber  { background:rgba(138,117,85,.12);color:var(--amber); }
-    .st-pill.red    { background:rgba(220,38,38,.12); color:var(--red); }
-    .st-pill.blue   { background:rgba(37,99,235,.1);  color:#2563eb; }
-    .st-pill.neutral{ background:rgba(51,71,95,.07);  color:var(--ink-2); }
+    .st-pill.green  { background:rgba(85,117,101,.12); color:var(--emerald); }
+    .st-pill.amber  { background:rgba(138,117,85,.12); color:var(--amber); }
+    .st-pill.red    { background:rgba(138,91,91,.12);  color:var(--red); }
+    .st-pill.blue   { background:rgba(51,71,95,.10);   color:var(--navy); }
+    .st-pill.neutral{ background:rgba(51,71,95,.07);   color:var(--ink-2); }
 
     /* ── Health dots ─────────────────────────────────────── */
     .health-dot {
@@ -96,7 +96,7 @@
         padding:8px 12px; background:var(--bg); font-size:13px; color:var(--ink);
         box-sizing:border-box;
     }
-    .st-input:focus { outline:2px solid rgba(37,99,235,.35); border-color:#2563eb; }
+    .st-input:focus { outline:2px solid rgba(51,71,95,.28); border-color:var(--navy); }
     .st-select { appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='7' fill='none'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236b7280' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; padding-right:36px; }
 
     /* ── Fee grid ────────────────────────────────────────── */
@@ -199,17 +199,17 @@
     <nav class="st-nav" aria-label="Settings sections">
         <div class="st-nav-group">System</div>
         <a href="#health"><span class="nav-icon">{!! $stNi('<circle cx="8" cy="8" r="6.5"/><circle cx="8" cy="8" r="2"/>') !!}</span> Health &amp; Status</a>
-        <a href="#branding"><span class="nav-icon">{!! $stNi('<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><circle cx="6" cy="7.5" r="1.5"/><polyline points="1.5,12.5 5.5,8.5 8,10.5 11,7.5 14.5,10.5"/>') !!}</span> Branding</a>
+        <a href="#branding"><span class="nav-icon">{!! $stNi('<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/><circle cx="6" cy="7.5" r="1.5"/><polyline points="1.5,12.5 5.5,8.5 8,10.5 11,7.5 14.5,10.5"/>') !!}</span> Identity &amp; Branding</a>
 
-        <div class="st-nav-group">Controls</div>
+        <div class="st-nav-group">Academic &amp; Fees</div>
+        <a href="#sessions"><span class="nav-icon">{!! $stNi('<rect x="2.5" y="2.5" width="11" height="12" rx="1.5"/><line x1="5" y1="1.5" x2="5" y2="3.5"/><line x1="11" y1="1.5" x2="11" y2="3.5"/><line x1="2.5" y1="6.5" x2="13.5" y2="6.5"/>') !!}</span> Session &amp; Year</a>
+        <a href="#fees"><span class="nav-icon">{!! $stNi('<rect x="1.5" y="4" width="13" height="9" rx="1.5"/><line x1="1.5" y1="7.5" x2="14.5" y2="7.5"/><line x1="4" y1="10.5" x2="6.5" y2="10.5"/>') !!}</span> School Fees</a>
+
+        <div class="st-nav-group">Policies</div>
         <a href="#live-phase"><span class="nav-icon">{!! $stNi('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.64 3.64l1.06 1.06M11.3 11.3l1.06 1.06M3.64 12.36l1.06-1.06M11.3 4.7l1.06-1.06"/>') !!}</span> Deployment Mode</a>
         <a href="#live-rules"><span class="nav-icon">{!! $stNi('<rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="5" y1="6.5" x2="11" y2="6.5"/><line x1="5" y1="9.5" x2="8.5" y2="9.5"/>') !!}</span> Live Phase Rules</a>
         <a href="#identity-policy"><span class="nav-icon">{!! $stNi('<rect x="3" y="1.5" width="10" height="13" rx="1.5"/><circle cx="8" cy="6.5" r="2"/><path d="M5 13c0-1.66 1.34-3 3-3s3 1.34 3 3"/>') !!}</span> Identity Policy</a>
-        <a href="#attendance-policy"><span class="nav-icon">{!! $stNi('<rect x="2.5" y="2.5" width="11" height="12" rx="1.5"/><line x1="5.5" y1="1.5" x2="5.5" y2="3.5"/><line x1="10.5" y1="1.5" x2="10.5" y2="3.5"/><polyline points="5,9.5 7,11.5 11,7.5"/>') !!}</span> Attendance</a>
-        <a href="#sessions"><span class="nav-icon">{!! $stNi('<rect x="2.5" y="2.5" width="11" height="12" rx="1.5"/><line x1="5" y1="1.5" x2="5" y2="3.5"/><line x1="11" y1="1.5" x2="11" y2="3.5"/><line x1="2.5" y1="6.5" x2="13.5" y2="6.5"/>') !!}</span> Session &amp; Year</a>
-
-        <div class="st-nav-group">Finance</div>
-        <a href="#fees"><span class="nav-icon">{!! $stNi('<rect x="1.5" y="4" width="13" height="9" rx="1.5"/><line x1="1.5" y1="7.5" x2="14.5" y2="7.5"/><line x1="4" y1="10.5" x2="6.5" y2="10.5"/>') !!}</span> School Fees</a>
+        <a href="#attendance-policy"><span class="nav-icon">{!! $stNi('<rect x="2.5" y="2.5" width="11" height="12" rx="1.5"/><line x1="5.5" y1="1.5" x2="5.5" y2="3.5"/><line x1="10.5" y1="1.5" x2="10.5" y2="3.5"/><polyline points="5,9.5 7,11.5 11,7.5"/>') !!}</span> Attendance Policy</a>
 
         @if($isSuperAdmin)
             <div class="st-nav-group">Super Admin</div>
@@ -605,11 +605,14 @@
                     <h2>Exam Session &amp; Academic Year</h2>
                     <p>The active session is stamped on all new registrations, assessments, and QR passes. Only one session may be active at a time.</p>
                 </div>
-                @if($activeSession)
-                    <span class="st-pill green">{{ $activeSession->semester }}</span>
-                @else
-                    <span class="st-pill amber">None Active</span>
-                @endif
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <a class="admin-action ghost" href="{{ route('admin.exam-sessions') }}" style="font-size:11px;min-height:30px;padding:0 10px">Sessions Overview</a>
+                    @if($activeSession)
+                        <span class="st-pill green">{{ $activeSession->semester }}</span>
+                    @else
+                        <span class="st-pill amber">None Active</span>
+                    @endif
+                </div>
             </div>
             <div class="st-card-body" style="padding:0">
                 @forelse($sessions as $session)
@@ -760,8 +763,8 @@
         </section>
 
         {{-- ── 10. Danger Zone ─────────────────────────────────── --}}
-        <section class="st-card" id="danger" style="border-color:rgba(220,38,38,.3)">
-            <div class="st-card-head" style="background:rgba(220,38,38,.04)">
+        <section class="st-card" id="danger" style="border-color:rgba(138,91,91,.35)">
+            <div class="st-card-head" style="background:rgba(138,91,91,.06)">
                 <div>
                     <h2 style="color:var(--red)">Danger Zone</h2>
                     <p>Permanent, irreversible operations. Admin, examiner, and Super Admin accounts are never affected.</p>
@@ -771,7 +774,7 @@
             <div class="st-card-body" style="padding:0">
 
                 @if($errors->has('confirmation') || $errors->has('clear'))
-                    <div style="padding:12px 20px;background:rgba(220,38,38,.06);border-bottom:1px solid rgba(220,38,38,.2)">
+                    <div style="padding:12px 20px;background:rgba(138,91,91,.08);border-bottom:1px solid rgba(138,91,91,.22)">
                         <p style="margin:0;font-size:13px;color:var(--red);font-weight:700">{{ $errors->first('confirmation') ?: $errors->first('clear') }}</p>
                     </div>
                 @endif
@@ -819,7 +822,7 @@
                 </div>
                 @endforeach
 
-                <div class="danger-action" style="border-top:1px solid rgba(220,38,38,.2)">
+                <div class="danger-action" style="border-top:1px solid rgba(138,91,91,.25)">
                     <h3 style="color:var(--red)">Full System Reset</h3>
                     <p style="margin-bottom:10px">Performs a complete operational reset. The following are <strong>permanently deleted</strong>:</p>
                     <ul style="margin:0 0 10px 18px;font-size:12px;color:var(--ink-3);line-height:1.7">

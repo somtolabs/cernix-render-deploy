@@ -14,44 +14,32 @@
             + Add Student
         </button>
         @if(!empty($isSuperAdmin))
-            <button type="button" class="admin-action ghost" onclick="window.openClearUnlinkedModal()" style="color:var(--amber);border-color:rgba(217,119,6,.4)">
+            <button type="button" class="admin-action ghost" onclick="window.openClearUnlinkedModal()" style="color:var(--amber);border-color:rgba(138,117,85,.35)">
                 Clear Unlinked Records
             </button>
-            <button type="button" class="admin-action ghost" onclick="window.openFullReviewModal()" style="color:var(--red);border-color:rgba(220,38,38,.4)">
+            <button type="button" class="admin-action ghost" onclick="window.openFullReviewModal()" style="color:var(--red);border-color:rgba(138,91,91,.35)">
                 Full Registry Review
             </button>
         @endif
     </div>
 </div>
 
-@if(session('status'))
-    <div class="admin-notice success" style="margin-bottom:16px">
-        {{ session('status') }}
-        @if(session('last_import_id') && isset($imports) && $imports->first() && $imports->first()->failed_rows > 0)
-            &nbsp;·&nbsp;
-            <a href="{{ route('admin.student-registry.rejected-rows', session('last_import_id')) }}" style="color:var(--navy);font-weight:700;text-decoration:underline">Download rejected rows CSV</a>
-        @endif
-    </div>
-@endif
 @if(session('last_import_id') && isset($imports) && $imports->first() && $imports->first()->failed_rows > 0)
-    <div class="admin-notice" style="margin-bottom:16px;border-left-color:var(--red);background:rgba(220,38,38,.06);padding:14px 18px">
+    <div class="admin-notice error" style="margin-bottom:16px;padding:14px 18px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
             <div>
-                <strong style="color:var(--red);font-size:13.5px">Action Required: {{ $imports->first()->failed_rows }} row(s) failed during import</strong>
+                <strong style="color:var(--red);font-size:13.5px">Action Required: {{ $imports->first()->failed_rows }} row(s) could not be imported</strong>
                 <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-2)">
-                    Valid student rows were successfully saved to the registry. Download the rejected rows CSV below to review the specific rejection reasons, fix them, and re-upload.
+                    Valid rows were saved to the registry. Download the rejected rows CSV to inspect specific errors, correct them, and re-upload.
                 </p>
             </div>
             <a href="{{ route('admin.student-registry.rejected-rows', session('last_import_id')) }}"
-               class="admin-action"
-               style="background:var(--red);color:#fff;border-color:var(--red);font-size:12px;padding:8px 14px;white-space:nowrap">
+               class="admin-action danger"
+               style="white-space:nowrap">
                 Download Rejected Rows CSV
             </a>
         </div>
     </div>
-@endif
-@if($errors->any())
-    <div class="admin-notice error" style="margin-bottom:16px">{{ $errors->first() }}</div>
 @endif
 @if(isset($registryReady) && ! $registryReady)
     <div class="admin-notice error" style="margin-bottom:16px">Student registry storage is not ready. Run the pending migrations, then upload the official CSV list.</div>
@@ -66,13 +54,12 @@
 @endphp
 
 @if($conflictCount > 0 && $lastImport)
-<div class="admin-notice" style="margin-bottom:16px;border-left-color:var(--amber);background:rgba(138,117,85,.07);padding:14px 18px">
+<div class="admin-notice warn" style="margin-bottom:16px;padding:14px 18px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
         <div>
-            <strong style="color:var(--amber)">{{ $conflictCount }} conflict{{ $conflictCount !== 1 ? 's' : '' }} detected in the last import</strong>
-            <p style="margin:4px 0 0;font-size:13px;color:var(--ink-2)">
-                The following records already existed with different values. They have been updated to match the CSV.
-                Review the changes below and revert manually if needed.
+            <strong style="color:var(--amber)">{{ $conflictCount }} conflicting record{{ $conflictCount !== 1 ? 's' : '' }} recorded in the last import</strong>
+            <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-2)">
+                Review the differences logged from that batch below.
             </p>
         </div>
         <button onclick="document.getElementById('conflict-panel').style.display=document.getElementById('conflict-panel').style.display==='none'?'':'none'"
@@ -176,9 +163,9 @@
     }
     .rg-filter > * { grid-column: span 12; }
     @media (min-width:720px) {
-        .rg-filter input[type="text"], .rg-filter input:not([type]) { grid-column: span 5; }
-        .rg-filter select { grid-column: span 3; }
-        .rg-filter .rg-actions { grid-column: span 4; }
+        .rg-filter input[type="text"], .rg-filter input:not([type]) { grid-column: span 4; }
+        .rg-filter select { grid-column: span 4; }
+        .rg-filter .rg-actions { grid-column: span 12; justify-content: flex-end; }
     }
     .rg-filter input, .rg-filter select {
         width:100%; height:42px; padding:0 12px;
@@ -335,35 +322,29 @@
         box-shadow: 2px 0 4px rgba(0,0,0,0.06);
     }
     #diagConflictTable thead th:first-child {
-        background: #fde8e8;
+        background: rgba(138,91,91,.09);
         z-index: 3;
     }
 
-    /* Registry enriched table */
-    .reg-avatar { width:32px; height:32px; border-radius:50%; object-fit:cover; border:1px solid var(--line); flex-shrink:0; }
-    .reg-avatar-placeholder { width:32px; height:32px; border-radius:50%; background:var(--line); display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:900; color:var(--ink-3); flex-shrink:0; }
-    .reg-name-cell { display:flex; align-items:center; gap:8px; }
-    .reg-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:10px; font-weight:900; letter-spacing:.03em; white-space:nowrap; }
-    .reg-badge.registered  { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .reg-badge.unregistered{ background:rgba(51,71,95,.07);  color:var(--ink-3); }
-    .reg-badge.approved    { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .reg-badge.pending     { background:rgba(138,117,85,.12);color:var(--amber); }
-    .reg-badge.rejected    { background:rgba(220,38,38,.12); color:var(--red); }
-    .reg-badge.flagged     { background:rgba(220,38,38,.12); color:var(--red); }
-    .reg-badge.no-upload   { background:rgba(51,71,95,.07);  color:var(--ink-3); }
-    .reg-badge.paid        { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .reg-badge.unpaid      { background:rgba(51,71,95,.07);  color:var(--ink-3); }
+    .reg-badge { display:inline-flex; align-items:center; padding:3px 8px; border-radius:999px; font-size:10px; font-weight:800; letter-spacing:.03em; white-space:nowrap; }
+    .reg-badge.registered  { background:rgba(85,117,101,.11); color:var(--emerald); }
+    .reg-badge.unregistered{ background:rgba(95,112,130,.08); color:var(--ink-3); }
+    .reg-badge.approved    { background:rgba(85,117,101,.11); color:var(--emerald); }
+    .reg-badge.pending     { background:rgba(138,117,85,.11); color:var(--amber); }
+    .reg-badge.rejected    { background:rgba(138,91,91,.11);  color:var(--red); }
+    .reg-badge.flagged     { background:rgba(138,91,91,.11);  color:var(--red); }
+    .reg-badge.no-upload   { background:rgba(95,112,130,.08); color:var(--ink-3); }
+    .reg-badge.paid        { background:rgba(85,117,101,.11); color:var(--emerald); }
+    .reg-badge.unpaid      { background:rgba(95,112,130,.08); color:var(--ink-3); }
 </style>
 
 <style>
     /* ── Import wizard ───────────────────────────────────────── */
     .import-wizard { display:grid; gap:0; min-width:0; width:100%; max-width:100%; box-sizing:border-box; }
     .import-steps {
-        display:flex; align-items:center; gap:0; padding:0 0 16px;
-        overflow-x:auto; width:100%; max-width:100%; min-width:0;
-        -webkit-overflow-scrolling:touch; scrollbar-width:none; box-sizing:border-box;
+        display:flex; align-items:center; gap:6px; padding:0 0 16px; flex-wrap:wrap;
+        width:100%; max-width:100%; min-width:0; box-sizing:border-box;
     }
-    .import-steps::-webkit-scrollbar { display:none; }
     .import-step { display:flex; align-items:center; gap:6px; white-space:nowrap; flex-shrink:0; }
     .import-step-num { width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:900; flex-shrink:0; background:var(--line); color:var(--ink-3); }
     .import-step.done .import-step-num  { background:var(--emerald); color:#fff; }
@@ -371,30 +352,15 @@
     .import-step-label { font-size:12px; font-weight:700; color:var(--ink-3); }
     .import-step.active .import-step-label { color:var(--ink); }
     .import-step.done  .import-step-label { color:var(--emerald); }
-    .import-step-sep { flex:1 1 12px; min-width:8px; max-width:28px; height:1px; background:var(--line); margin:0 4px; }
+    .import-step-sep { flex:1 1 12px; min-width:8px; max-width:28px; height:1px; background:var(--line); margin:0 2px; }
 
     @media (max-width: 480px) {
         .import-step-label { font-size: 11px; }
-        .import-step:not(.active) .import-step-label { display: none; }
+        .import-step-sep { display: none; }
     }
 
     .import-panel { display:none; min-width:0; max-width:100%; width:100%; box-sizing:border-box; }
     .import-panel.active { display:block; min-width:0; max-width:100%; width:100%; }
-
-    .import-drop-zone {
-        border:2px dashed var(--line); border-radius:14px; padding:36px 24px;
-        text-align:center; cursor:pointer; transition:border-color .15s, background .15s;
-        background:rgba(255,255,255,.6); box-sizing:border-box;
-    }
-    .import-drop-zone:hover, .import-drop-zone.drag-over {
-        border-color:var(--navy); background:rgba(51,71,95,.04);
-    }
-    .import-drop-zone input[type=file] { display:none; }
-    .import-drop-icon { font-size:28px; margin-bottom:10px; }
-    .import-drop-title { font-size:15px; font-weight:900; color:var(--ink); margin-bottom:4px; }
-    .import-drop-sub { font-size:12px; color:var(--ink-3); line-height:1.5; }
-    .import-drop-sub code { background:rgba(15,32,80,.06); border-radius:4px; padding:1px 5px; font-size:11px; }
-    .import-drop-chosen { margin-top:10px; font-size:12px; font-weight:700; color:var(--navy); }
 
     .import-col-check { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; min-width:0; max-width:100%; }
     .import-col-ok   { color:var(--emerald); font-size:12px; font-weight:700; overflow-wrap:break-word; }
@@ -599,19 +565,22 @@
                         id="registryCsvInput"
                         accept=".csv,text/csv"
                         maxSizeMb="10"
-                        label="Upload Official Student Registry CSV Document(s)"
-                        help="Drag and drop one or more university student registry CSV files here, or click to browse"
-                        subHelp="Upload one or multiple documents simultaneously. Minimum format: <code>matric_number</code> and <code>full_name</code>. Faculty, department, and admission year are automatically derived via AAUA matriculation intelligence. Current academic level is maintained separately from admission year. Optional columns: <code>department</code>, <code>faculty</code>, <code>level</code>, <code>status</code>."
+                        label="Upload Official Student Registry CSV File(s)"
+                        help="Select or drop one or more CSV spreadsheets"
+                        subHelp="Required columns: <code>matric_number</code> and <code>full_name</code>. Optional columns: <code>department</code>, <code>faculty</code>, <code>level</code>, <code>status</code>. Missing levels are suggested from the active session without changing admission-year history."
                         :multiple="true"
                         :required="true"
                     />
                     <div id="importStep1Error" class="admin-notice error" style="display:none;margin-top:12px"></div>
+                    <div style="display:flex;justify-content:flex-end;margin-top:14px">
+                        <button type="button" class="admin-action" id="importToStep2" disabled>Validate &amp; Preview &rarr;</button>
+                    </div>
                 </div>
 
                 {{-- Step 2: Validate & Preview --}}
                 <div class="import-panel" id="importStep2">
                     <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px">
-                        <span style="display:block;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);margin-bottom:8px">Header Verification</span>
+                        <span style="display:block;font-size:10.5px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-4);margin-bottom:8px">Column Check</span>
                         <div id="importColCheck" class="import-col-check"></div>
                     </div>
 
@@ -619,62 +588,62 @@
                     <div id="diagnosticCard" style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px">
                         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
                             <div>
-                                <span style="display:block;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--navy)">Server Integrity &amp; Duplicate Classification</span>
-                                <small style="color:var(--ink-3)">Analyzes in-file repetitions, cross-document overlaps, and identity mismatches against current registry records.</small>
+                                <span style="display:block;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--navy)">Import Preview Summary</span>
+                                <small style="color:var(--ink-3)">Checks duplicates within or across files and flags conflicting student details before saving.</small>
                             </div>
-                            <button type="button" class="admin-action ghost" id="runDiagnosticBtn" style="font-size:12px;padding:5px 12px;min-height:30px">
-                                Re-run Diagnostic
+                            <button type="button" class="admin-action ghost" id="runDiagnosticBtn">
+                                Re-check Files
                             </button>
                         </div>
 
                         <div id="diagnosticLoading" style="display:none;padding:16px;text-align:center;color:var(--ink-3);font-size:12.5px;background:var(--bg);border-radius:8px">
-                            Running matriculation normalisation and duplicate classification...
+                            Validating matriculation numbers and comparing against existing registry records...
                         </div>
 
                         <div id="diagnosticResults" style="display:none">
                             <div class="diag-category-grid">
-                                <div style="padding:10px 12px;border-radius:8px;background:rgba(5,150,105,.08);border:1px solid rgba(5,150,105,.2)">
-                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--emerald);font-weight:800;display:block">Category A: New Student</span>
+                                <div style="padding:10px 12px;border-radius:8px;background:rgba(85,117,101,.08);border:1px solid rgba(85,117,101,.2)">
+                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--emerald);font-weight:800;display:block">New Students</span>
                                     <b id="diagCountNew" style="font-size:18px;font-family:monospace;color:var(--emerald)">0</b>
-                                    <small style="display:block;font-size:10px;color:var(--ink-3)">New students to be added</small>
+                                    <small style="display:block;font-size:10.5px;color:var(--ink-3)">Will be added</small>
                                 </div>
-                                <div style="padding:10px 12px;border-radius:8px;background:rgba(51,71,95,.06);border:1px solid var(--line)">
-                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--navy);font-weight:800;display:block">Category B: Existing Record, No Changes</span>
-                                    <b id="diagCountExisting" style="font-size:18px;font-family:monospace;color:var(--navy)">0</b>
-                                    <small style="display:block;font-size:10px;color:var(--ink-3)">Exact match with registry</small>
+                                <div style="padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line)">
+                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-2);font-weight:800;display:block">Unchanged</span>
+                                    <b id="diagCountExisting" style="font-size:18px;font-family:monospace;color:var(--ink)">0</b>
+                                    <small style="display:block;font-size:10.5px;color:var(--ink-3)">Already matches registry</small>
                                 </div>
-                                <div style="padding:10px 12px;border-radius:8px;background:rgba(14,165,233,.08);border:1px solid rgba(14,165,233,.2)">
-                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#0284c7;font-weight:800;display:block">Category C: Existing Record, Safe Update</span>
-                                    <b id="diagCountSafe" style="font-size:18px;font-family:monospace;color:#0284c7">0</b>
-                                    <small style="display:block;font-size:10px;color:var(--ink-3)">Enriches missing details</small>
+                                <div style="padding:10px 12px;border-radius:8px;background:rgba(51,71,95,.06);border:1px solid rgba(51,71,95,.18)">
+                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--navy);font-weight:800;display:block">Profile Updates</span>
+                                    <b id="diagCountSafe" style="font-size:18px;font-family:monospace;color:var(--navy)">0</b>
+                                    <small style="display:block;font-size:10.5px;color:var(--ink-3)">Fills missing fields safely</small>
                                 </div>
-                                <div style="padding:10px 12px;border-radius:8px;background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.2)">
-                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--amber);font-weight:800;display:block">Category D: Duplicate Within File</span>
+                                <div style="padding:10px 12px;border-radius:8px;background:rgba(138,117,85,.08);border:1px solid rgba(138,117,85,.22)">
+                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--amber);font-weight:800;display:block">In-File Duplicates</span>
                                     <b id="diagCountInFile" style="font-size:18px;font-family:monospace;color:var(--amber)">0</b>
-                                    <small style="display:block;font-size:10px;color:var(--ink-3)">Repeated in same CSV</small>
+                                    <small style="display:block;font-size:10.5px;color:var(--ink-3)">Skipped duplicates</small>
                                 </div>
-                                <div style="padding:10px 12px;border-radius:8px;background:rgba(217,119,6,.08);border:1px solid rgba(217,119,6,.2)">
-                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--amber);font-weight:800;display:block">Category E: Duplicate Across Files</span>
+                                <div style="padding:10px 12px;border-radius:8px;background:rgba(138,117,85,.08);border:1px solid rgba(138,117,85,.22)">
+                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--amber);font-weight:800;display:block">Cross-File Overlap</span>
                                     <b id="diagCountCrossFile" style="font-size:18px;font-family:monospace;color:var(--amber)">0</b>
-                                    <small style="display:block;font-size:10px;color:var(--ink-3)">Repeated across CSV files</small>
+                                    <small style="display:block;font-size:10.5px;color:var(--ink-3)">Repeated across files</small>
                                 </div>
-                                <div style="padding:10px 12px;border-radius:8px;background:rgba(220,38,38,.08);border:1px solid rgba(220,38,38,.2)">
-                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--red);font-weight:800;display:block">Category F: Identity Conflict</span>
+                                <div style="padding:10px 12px;border-radius:8px;background:rgba(138,91,91,.08);border:1px solid rgba(138,91,91,.22)">
+                                    <span style="font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--red);font-weight:800;display:block">Identity Conflicts</span>
                                     <b id="diagCountConflicts" style="font-size:18px;font-family:monospace;color:var(--red)">0</b>
-                                    <small style="display:block;font-size:10px;color:var(--ink-3)">Conflicting student name</small>
+                                    <small style="display:block;font-size:10.5px;color:var(--ink-3)">Needs review below</small>
                                 </div>
                             </div>
 
-                            <div id="diagConflictContainer" style="display:none;margin-top:14px;border:1px solid rgba(220,38,38,.2);border-radius:10px;padding:14px;background:rgba(220,38,38,.03)">
-                                <strong style="color:var(--red);font-size:13px;display:block;margin-bottom:4px">Identity Conflicts (Category F) — Action Required</strong>
-                                <p style="font-size:12px;color:var(--ink-2);margin:0 0 10px">The following records have different names or conflicting details for the same matriculation number. By default, existing database records are preserved untouched. You may resolve them explicitly below.</p>
+                            <div id="diagConflictContainer" style="display:none;margin-top:14px;border:1px solid rgba(138,91,91,.25);border-radius:10px;padding:14px;background:rgba(138,91,91,.03)">
+                                <strong style="color:var(--red);font-size:13px;display:block;margin-bottom:4px">Identity Conflicts Detected</strong>
+                                <p style="font-size:12px;color:var(--ink-2);margin:0 0 10px">These matriculation numbers already exist in the registry with a different name or department. Unresolved conflicts leave the existing record unchanged.</p>
                                 <div class="diag-conflict-table-wrap">
                                     <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:640px" id="diagConflictTable">
                                         <thead>
-                                            <tr style="background:rgba(220,38,38,.08);text-align:left">
+                                            <tr style="background:rgba(138,91,91,.08);text-align:left">
                                                 <th style="padding:6px 10px;color:var(--ink)">Matric</th>
-                                                <th style="padding:6px 10px;color:var(--ink)">Existing DB Record</th>
-                                                <th style="padding:6px 10px;color:var(--ink)">Incoming Upload</th>
+                                                <th style="padding:6px 10px;color:var(--ink)">Existing Record</th>
+                                                <th style="padding:6px 10px;color:var(--ink)">Incoming CSV</th>
                                                 <th style="padding:6px 10px;color:var(--ink)">Conflict Reason</th>
                                                 <th style="padding:6px 10px;color:var(--ink);text-align:right">Resolution</th>
                                             </tr>
@@ -688,8 +657,8 @@
                     </div>
 
                     <div id="importStep2Error" class="admin-notice error" style="display:none;margin-bottom:10px"></div>
-                    <div id="importLevelNotice" class="admin-notice" style="display:none;border-left-color:#0284c7;background:rgba(14,165,233,.06);margin-bottom:10px;font-size:12px;color:var(--ink)">
-                        <strong>Academic Level Intelligence:</strong> Missing academic levels have been auto-computed relative to active session ({{ $activeSessionYear ?? '2025/2026' }}). Pre-existing registry levels and explicit CSV values are preserved and never overwritten.
+                    <div id="importLevelNotice" class="admin-notice" style="display:none;margin-bottom:10px;font-size:12px;color:var(--ink)">
+                        <strong>Suggested Levels Applied for Preview:</strong> Missing academic levels were calculated relative to active session ({{ $activeSessionYear ?? '2025/2026' }}). Existing registry levels and values provided in your CSV are preserved.
                     </div>
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">
                         <span style="font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3)">Preview — first 15 data rows</span>
@@ -778,16 +747,31 @@
     var diagLoading = document.getElementById('diagnosticLoading');
     var diagResults = document.getElementById('diagnosticResults');
     var diagBtn     = document.getElementById('runDiagnosticBtn');
+    var toStep2Btn  = document.getElementById('importToStep2');
+    var toStep3Btn  = document.getElementById('importToStep3');
+    window._conflictIncomingMap = {};
 
     if (!input) return;
 
     input.addEventListener('change', function() {
+        previewData = null;
+        if (toStep3Btn) toStep3Btn.disabled = true;
         if (this.files && this.files.length > 0) {
+            if (toStep2Btn) toStep2Btn.disabled = false;
             setFiles(this.files);
         } else {
+            if (toStep2Btn) toStep2Btn.disabled = true;
             goToStep(1);
         }
     });
+
+    if (toStep2Btn) {
+        toStep2Btn.addEventListener('click', function() {
+            if (input.files && input.files.length > 0) {
+                setFiles(input.files);
+            }
+        });
+    }
 
     if (diagBtn) {
         diagBtn.addEventListener('click', function() {
@@ -849,7 +833,7 @@
 
         if (headEl) headEl.innerHTML = '<tr>' + parsedHeaders.map(function(h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr>';
         if (bodyEl) {
-            bodyEl.innerHTML = lines.slice(1, 11).map(function(line) {
+            bodyEl.innerHTML = lines.slice(1, 16).map(function(line) {
                 return '<tr>' + parseCSVRow(line).map(function(c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
             }).join('');
         }
@@ -858,17 +842,16 @@
             countEl.textContent = totalRows + ' data rows in primary file' + fileNote;
         }
 
-        var toStep3Btn = document.getElementById('importToStep3');
+        if (toStep3Btn) toStep3Btn.disabled = true;
         if (missing.length > 0) {
             if (step2Err) {
                 step2Err.textContent = 'Missing required columns: ' + missing.join(', ') + '. Minimum required format: matric_number, full_name.';
                 step2Err.style.display = 'block';
             }
-            if (toStep3Btn) toStep3Btn.disabled = true;
-        } else {
-            if (step2Err) step2Err.style.display = 'none';
-            if (toStep3Btn) toStep3Btn.disabled = false;
+            goToStep(2);
+            return;
         }
+        if (step2Err) step2Err.style.display = 'none';
 
         goToStep(2);
         runServerDiagnostic(files);
@@ -879,6 +862,7 @@
 
         diagLoading.style.display = 'block';
         diagResults.style.display = 'none';
+        if (toStep3Btn) toStep3Btn.disabled = true;
 
         var formData = new FormData();
         var csrfToken = '{{ csrf_token() }}';
@@ -910,6 +894,7 @@
             previewData = res.data;
             renderDiagnostic(res.data);
             diagResults.style.display = 'block';
+            if (toStep3Btn) toStep3Btn.disabled = false;
         })
         .catch(function(err) {
             diagLoading.style.display = 'none';
@@ -946,6 +931,7 @@
 
         if (conflicts && conflicts.length > 0 && conflictContainer) {
             conflictContainer.style.display = 'block';
+            window._conflictIncomingMap = {};
             if (conflictBody) {
                 conflictBody.innerHTML = conflicts.map(function(cf, idx) {
                     var matric = esc(cf.matric_number || cf.matric || '');
@@ -955,8 +941,9 @@
                     var existDept = esc((cf.existing_record && cf.existing_record.department) || '—');
                     var reason = esc(cf.reason || 'Conflicting full name or identity info');
                     var rowId = 'conflict_row_' + idx;
+                    window._conflictIncomingMap[rowId] = cf.incoming_record || { full_name: cf.name || cf.full_name || '', department: cf.department || '' };
 
-                    return '<tr id="' + rowId + '" style="border-bottom:1px solid rgba(220,38,38,.15)">' +
+                    return '<tr id="' + rowId + '" style="border-bottom:1px solid rgba(138,91,91,.15)">' +
                         '<td style="padding:8px 10px;font-family:monospace;font-weight:700;color:var(--navy);vertical-align:top">' + matric + '</td>' +
                         '<td style="padding:8px 10px;color:var(--ink);vertical-align:top"><strong>' + existName + '</strong><br><small style="color:var(--ink-3)">' + existDept + '</small></td>' +
                         '<td style="padding:8px 10px;color:var(--ink);vertical-align:top"><strong>' + incName + '</strong><br><small style="color:var(--ink-3)">' + incDept + '</small></td>' +
@@ -985,7 +972,7 @@
                     return '<div class="conflict-card" id="' + rowId + '_card">' +
                         '<div class="conflict-card-head">' +
                             '<span class="conflict-card-matric">' + matric + '</span>' +
-                            '<span class="conflict-card-badge">Category F: Identity Conflict</span>' +
+                            '<span class="conflict-card-badge">Identity Conflict</span>' +
                         '</div>' +
                         '<div class="conflict-card-reason"><strong>Conflict:</strong> ' + reason + '</div>' +
                         '<div class="conflict-card-compare">' +
@@ -1003,7 +990,7 @@
                         '<div class="conflict-card-actions" id="' + rowId + '_actions_card">' +
                             '<button type="button" class="admin-action ghost" onclick="window.resolveConflictItem(\'' + matric + '\', \'keep_existing\', \'' + rowId + '\')">Keep Existing Record</button>' +
                             '<button type="button" class="admin-action" onclick="window.resolveConflictItem(\'' + matric + '\', \'apply_incoming\', \'' + rowId + '\')">Apply Incoming Update</button>' +
-                            '<button type="button" class="admin-action ghost" style="color:var(--red);border-color:rgba(220,38,38,.3)" onclick="window.resolveConflictItem(\'' + matric + '\', \'exclude\', \'' + rowId + '\')">Exclude Record</button>' +
+                            '<button type="button" class="admin-action ghost" style="color:var(--red);border-color:rgba(138,91,91,.28)" onclick="window.resolveConflictItem(\'' + matric + '\', \'exclude\', \'' + rowId + '\')">Exclude Record</button>' +
                         '</div>' +
                     '</div>';
                 }).join('');
@@ -1038,7 +1025,7 @@
                 var levelHtml = '';
                 if (row.is_level_suggested) {
                     hasSuggestions = true;
-                    levelHtml = '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:4px;background:rgba(14,165,233,.12);border:1px solid rgba(14,165,233,.3);color:#0284c7;font-weight:700;font-size:11px" title="Computed from matric admission year and active session">' +
+                    levelHtml = '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;background:rgba(51,71,95,.09);color:var(--navy);font-weight:700;font-size:11px" title="Computed from matric admission year and active session">' +
                         esc(row.level) + ' Level <small style="font-size:9.5px;opacity:.85">(Suggested)</small></span>';
                 } else if (row.level && row.level !== '—') {
                     levelHtml = '<span style="font-weight:600">' + esc(row.level) + ' Level</span>';
@@ -1079,7 +1066,7 @@
             body: JSON.stringify({
                 matric_number: matric,
                 action: action,
-                incoming_record: {}
+                incoming_record: (window._conflictIncomingMap && window._conflictIncomingMap[rowId]) ? window._conflictIncomingMap[rowId] : {}
             })
         })
         .then(function(r) { return r.json(); })
@@ -1144,11 +1131,11 @@
             if (sumBreakdown) {
                 if (previewData && previewData.counts) {
                     var c = previewData.counts;
-                    sumBreakdown.textContent = 'Category A: ' + (c.new_student || 0) + ' new, ' +
-                        'Category C: ' + (c.existing_safe_update || 0) + ' safe updates, ' +
-                        'Category D & E: ' + ((c.duplicate_in_file || 0) + (c.duplicate_across_files || 0)) + ' merged duplicates';
+                    sumBreakdown.textContent = (c.new_student || 0) + ' new, ' +
+                        (c.existing_safe_update || 0) + ' safe updates, ' +
+                        ((c.duplicate_in_file || 0) + (c.duplicate_across_files || 0)) + ' merged duplicates';
                 } else {
-                    sumBreakdown.textContent = 'Standard verified format';
+                    sumBreakdown.textContent = 'Preview check required';
                 }
             }
 
@@ -1306,9 +1293,10 @@
             </div>
             <div class="rg-row-actions">
                 @if($isRegistered)
-                    <a class="admin-action ghost" href="{{ route('admin.students.show', $student->matric_number) }}">View</a>
+                    <a class="admin-action ghost" href="{{ route('admin.students.show', $student->matric_number) }}" title="View linked student portal record">Portal Record</a>
+                    <a class="admin-action ghost" href="{{ route('admin.photo-approvals', ['search' => $student->matric_number]) }}" title="Review or inspect identity photo">Photo Queue</a>
                 @elseif($photoStatus === 'pending_admin_approval')
-                    <a class="admin-action ghost" href="{{ route('admin.photo-approvals') }}">Review</a>
+                    <a class="admin-action ghost" href="{{ route('admin.photo-approvals', ['search' => $student->matric_number]) }}">Photo Queue</a>
                 @endif
 
                 <form method="POST" action="{{ route('admin.student-registry.toggle-status', $student->id) }}" style="display:inline">
@@ -1322,7 +1310,7 @@
                     <form method="POST" action="{{ route('admin.student-registry.destroy', $student->id) }}" style="display:inline" onsubmit="return confirm('Are you sure you want to permanently delete official student {{ $student->matric_number }} from the registry? Protected records with portal accounts, exam rosters, attendance, payments, or verification history cannot be deleted.')">
                         @csrf
                         @method('DELETE')
-                        <button type="submit" class="admin-action ghost" style="color:var(--red);border-color:rgba(220,38,38,.3)" title="Delete unlinked registry record">
+                        <button type="submit" class="admin-action ghost" style="color:var(--red);border-color:rgba(138,91,91,.28)" title="Delete unlinked registry record">
                             Delete
                         </button>
                     </form>
@@ -1372,7 +1360,7 @@
                 @if($errCount > 0)
                     <a href="{{ route('admin.student-registry.rejected-rows', $import->id) }}"
                        class="admin-action ghost"
-                       style="font-size:11.5px;min-height:28px;padding:0 10px;color:var(--red);border-color:rgba(220,38,38,.3)"
+                       style="font-size:11.5px;min-height:28px;padding:0 10px;color:var(--red);border-color:rgba(138,91,91,.28)"
                        title="Download rejected rows from this import">
                         Download {{ $errCount }} Rejected Row{{ $errCount > 1 ? 's' : '' }}
                     </a>

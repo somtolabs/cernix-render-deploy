@@ -113,21 +113,61 @@
     .sess-banner-meta { font-size:12px; color:var(--ink-3); margin-top:3px; line-height:1.4; }
     .sess-banner-idle-title { font-size:14px; font-weight:800; color:var(--ink-2); margin-bottom:4px; }
     .sess-banner-idle-text { font-size:13px; color:var(--ink-3); line-height:1.5; }
+    .ex-ops-strip { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); border:1px solid var(--line); border-radius:12px; background:#fff; overflow:hidden; margin-bottom:14px; }
+    .ex-ops-cell { padding:11px 14px; border-right:1px solid var(--line); min-width:0; }
+    .ex-ops-cell:last-child { border-right:none; }
+    .ex-ops-label { font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-4); }
+    .ex-ops-val { font-family:'JetBrains Mono',monospace; font-size:19px; font-weight:800; color:var(--ink); margin-top:2px; line-height:1.15; }
+    .ex-ops-sub { font-size:11px; color:var(--ink-3); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .sess-att-pills { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .sess-att-pill { font-size:11px; font-weight:700; color:var(--ink-2); background:rgba(255,255,255,.82); border:1px solid var(--line); padding:3px 9px; border-radius:999px; font-family:'JetBrains Mono',monospace; }
+    @media (max-width:760px) { .ex-ops-strip { grid-template-columns:repeat(2, minmax(0, 1fr)); } .ex-ops-cell:nth-child(2) { border-right:none; } .ex-ops-cell:nth-child(-n+2) { border-bottom:1px solid var(--line); } }
     @media (max-width:640px) { .scanner-stage { min-height:420px; } .scan-frame { width:min(320px,78%); } .scanner-controls { align-items:stretch; } .scanner-controls > div { width:100%; } .scanner-controls .ex-action { flex:1 1 auto; } .verify-overlay { padding:8px 8px max(18px, env(safe-area-inset-bottom)); } .verify-document { min-height:0; border-radius:20px; margin:0 auto; } .verify-document::before { background-size:min(390px,92%); background-position:center 38%; opacity:.06; } .verify-top { padding:50px 14px 10px; } .verify-brand-head { gap:10px; } .verify-brand-copy strong { font-size:17px; } .verify-body { padding:12px 14px; } .verify-details { grid-template-columns:repeat(2,minmax(0,1fr)); } .verify-actions { padding:10px 14px calc(14px + env(safe-area-inset-bottom)); grid-template-columns:1fr; border-radius:0 0 20px 20px; } }
     @media (max-width:390px) { .verify-details { grid-template-columns:1fr; } .verify-brand-head { align-items:flex-start; } .verify-brand-logo { width:62px; height:62px; } }
 </style>
 
-<div class="ex-page-head">
+<div class="ex-page-head" style="align-items:flex-end;gap:12px;flex-wrap:wrap">
     <div>
-        <div class="cx-eyebrow">QR Verification</div>
-        <h1 class="ex-title">Scanner</h1>
-        <p class="ex-subtitle">Start a session from Today's Assessments before scanning. Every scan is validated against your active assessment.</p>
+        <div class="cx-eyebrow">Hall Operations</div>
+        <h1 class="ex-title">Scanner &amp; Invigilation Desk</h1>
+        <p class="ex-subtitle">Start a session from Today's Assessments before scanning. Every scan checks eligibility, hall assignment, and entry or submission status.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}" style="min-height:36px">Today's Assessments</a>
+        <a class="ex-action secondary" href="{{ route('examiner.assessments') }}" style="min-height:36px">All Assessments</a>
+    </div>
+</div>
+
+@php
+    $aCounts = $assessmentCounts ?? ['today' => ($todaysExams ?? collect())->count(), 'upcoming' => 0, 'completed' => 0, 'total' => ($assignedAssessments ?? collect())->count()];
+    $sessSum = $activeSessionSummary ?? null;
+@endphp
+<div class="ex-ops-strip" aria-label="Examiner operations summary">
+    <div class="ex-ops-cell">
+        <div class="ex-ops-label">Today's Schedule</div>
+        <div class="ex-ops-val">{{ $aCounts['today'] }}</div>
+        <div class="ex-ops-sub">{{ $aCounts['upcoming'] }} upcoming &middot; {{ $aCounts['completed'] }} completed</div>
+    </div>
+    <div class="ex-ops-cell">
+        <div class="ex-ops-label">{{ $sessSum ? 'Active Check-ins' : 'Assigned Assessments' }}</div>
+        <div class="ex-ops-val" style="color:var(--navy)">{{ $sessSum ? $sessSum['checked_in'] : $aCounts['total'] }}</div>
+        <div class="ex-ops-sub">{{ $sessSum ? ('of ' . $sessSum['eligible'] . ' eligible · ' . $sessSum['writing'] . ' writing') : 'Across academic session' }}</div>
+    </div>
+    <div class="ex-ops-cell">
+        <div class="ex-ops-label">{{ $sessSum ? 'Scripts Submitted' : 'Verified Scans Today' }}</div>
+        <div class="ex-ops-val" style="color:var(--emerald)">{{ $sessSum ? $sessSum['submitted'] : ($metrics['today'] ?? 0) }}</div>
+        <div class="ex-ops-sub">{{ $sessSum ? ($sessSum['absent'] . ' not checked in yet') : (($metrics['approved'] ?? 0) . ' verified total') }}</div>
+    </div>
+    <div class="ex-ops-cell">
+        <div class="ex-ops-label">Total Scans</div>
+        <div class="ex-ops-val">{{ $metrics['today'] ?? 0 }} <span style="font-size:12px;font-weight:600;color:var(--ink-3)">today</span></div>
+        <div class="ex-ops-sub">{{ $metrics['total'] ?? 0 }} cumulative · {{ $metrics['duplicate'] ?? 0 }} duplicate · {{ $metrics['rejected'] ?? 0 }} rejected</div>
     </div>
 </div>
 
 @if(session('status'))
-    <div style="background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:12px 16px;border-radius:8px;margin-bottom:16px;font-size:13px;font-weight:600">
-        {{ session('status') }}
+    <div style="background:rgba(85,117,101,.09);border:1px solid rgba(85,117,101,.28);color:var(--emerald);padding:11px 15px;border-radius:10px;margin-bottom:14px;font-size:13px;font-weight:700">
+        &#10003; {{ session('status') }}
     </div>
 @endif
 
@@ -136,21 +176,26 @@
     $activeState = $activeTimetable['operational_state'] ?? null;
     $activeClassification = $activeTimetable['scan_classification'] ?? null;
 @endphp
-<div id="activeSessBanner" class="sess-banner active" style="border-left: 5px solid @if($activeState === 'early_scanning') #0284c7 @elseif($activeState === 'late_scanning') #d97706 @elseif($activeState === 'in_progress') #16a34a @else #dc2626 @endif">
-    <div>
+<div id="activeSessBanner" class="sess-banner active" style="border-left: 5px solid @if($activeState === 'early_scanning') var(--navy) @elseif($activeState === 'late_scanning') var(--amber) @elseif($activeState === 'in_progress') var(--emerald) @else var(--red) @endif">
+    <div style="min-width:0;flex:1">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
             <div class="sess-banner-label">Session Active &mdash; <span id="sessionElapsed">computing elapsed time&hellip;</span></div>
             @if($activeState === 'early_scanning')
-                <span class="ex-badge" style="background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:700">Early Scanning Mode: Student Entry / Check-in</span>
+                <span class="ex-badge" style="background:rgba(51,71,95,.12);color:var(--navy);border:1px solid rgba(51,71,95,.25);font-size:11px;font-weight:700">Early Scanning Mode: Student Entry / Check-in</span>
             @elseif($activeState === 'in_progress')
-                <span class="ex-badge" style="background:#dcfce7;color:#15803d;font-size:11px;font-weight:700">In Progress: Regular Entry &amp; Departure</span>
+                <span class="ex-badge" style="background:rgba(85,117,101,.13);color:var(--emerald);border:1px solid rgba(85,117,101,.28);font-size:11px;font-weight:700">In Progress: Regular Entry &amp; Departure</span>
             @elseif($activeState === 'late_scanning')
-                <span class="ex-badge" style="background:#fef3c7;color:#b45309;font-size:11px;font-weight:700">Late Scanning Mode: Departure &amp; Submission Only</span>
+                <span class="ex-badge" style="background:rgba(166,118,59,.13);color:var(--amber);border:1px solid rgba(166,118,59,.28);font-size:11px;font-weight:700">Late Scanning Mode: Departure &amp; Submission Only</span>
             @elseif($activeState === 'ended')
-                <span class="ex-badge" style="background:#fee2e2;color:#991b1b;font-size:11px;font-weight:700">Scanning Window Closed</span>
+                <span class="ex-badge" style="background:rgba(138,91,91,.13);color:var(--red);border:1px solid rgba(138,91,91,.28);font-size:11px;font-weight:700">Scanning Window Closed</span>
             @endif
         </div>
         <div class="sess-banner-course">{{ $activeTimetable['course_code'] }} &mdash; {{ $activeTimetable['course_title'] }}</div>
+        @if(!empty($activeTimetable['examination_title']))
+            <div style="font-size:11.5px;font-weight:700;color:var(--navy);margin-top:2px">
+                Examination: {{ $activeTimetable['examination_title'] }}@if(!empty($activeTimetable['examination_reference'])) ({{ $activeTimetable['examination_reference'] }})@endif
+            </div>
+        @endif
         <div class="sess-banner-meta">
             {{ $activeTimetable['dept_name'] ?? '' }}
             @if(!empty($activeTimetable['level'])) &middot; Level {{ $activeTimetable['level'] }}@endif
@@ -158,26 +203,35 @@
             @if(!empty($activeTimetable['start_time'])) &middot; {{ \Carbon\Carbon::parse($activeTimetable['start_time'])->format('g:i A') }}@endif
             @if(!empty($activeTimetable['end_time'])) &ndash; {{ \Carbon\Carbon::parse($activeTimetable['end_time'])->format('g:i A') }}@endif
         </div>
+        @if($sessSum)
+            <div class="sess-att-pills">
+                <span class="sess-att-pill">Eligible: {{ $sessSum['eligible'] }}</span>
+                <span class="sess-att-pill" style="color:var(--navy)">Checked In: {{ $sessSum['checked_in'] }}</span>
+                <span class="sess-att-pill" style="color:var(--amber)">Writing: {{ $sessSum['writing'] }}</span>
+                <span class="sess-att-pill" style="color:var(--emerald)">Submitted: {{ $sessSum['submitted'] }}</span>
+            </div>
+        @endif
         @if($activeState === 'late_scanning')
-            <div style="margin-top:6px;font-size:12px;font-weight:700;color:#b45309;background:#fffbeb;padding:6px 10px;border-radius:6px;border:1px solid #fde68a">
+            <div style="margin-top:6px;font-size:12px;font-weight:700;color:var(--amber);background:rgba(166,118,59,.1);padding:6px 10px;border-radius:6px;border:1px solid rgba(166,118,59,.24)">
                 Notice: Regular entry is closed. Only departure scans for students who checked in earlier are permitted. New student entry is disabled.
             </div>
         @elseif($activeState === 'early_scanning')
-            <div style="margin-top:6px;font-size:12px;font-weight:600;color:#0369a1;background:#f0f9ff;padding:6px 10px;border-radius:6px;border:1px solid #bae6fd">
+            <div style="margin-top:6px;font-size:12px;font-weight:600;color:var(--navy);background:rgba(51,71,95,.08);padding:6px 10px;border-radius:6px;border:1px solid rgba(51,71,95,.2)">
                 Notice: Early check-in window open. Scanning student QR passes records their check-in.
             </div>
         @endif
     </div>
     <div style="display:flex;gap:8px;flex-shrink:0;flex-wrap:wrap">
-        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}">Attendance</a>
+        <a class="ex-action secondary" href="{{ route('examiner.assessments.show', $activeTimetableId) }}">Workspace &amp; Roster</a>
+        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}">Today's Schedule</a>
         <button type="button" id="stopSessBtn" class="ex-action secondary" style="border-color:var(--red);color:var(--red)">End Session</button>
     </div>
 </div>
 @else
 <div id="noSessBanner" class="sess-banner idle">
     <div>
-        <div class="sess-banner-idle-title">No active session</div>
-        <div class="sess-banner-idle-text">Select and start a session from Today's Assessments before scanning student QR passes.</div>
+        <div class="sess-banner-idle-title">No active session selected</div>
+        <div class="sess-banner-idle-text">Choose one of today's scheduled assessments below or visit Today's Assessments to open scanning.</div>
     </div>
     <a class="ex-action" href="{{ route('examiner.today-exams') }}" style="flex-shrink:0">Today's Assessments</a>
 </div>
@@ -253,39 +307,53 @@
             </div>
             @forelse(($recentRows ?? []) as $row)
                 @php
-                    $photoPath = $row['profile_photo_path'] ?? $row['photo_path'] ?? null;
+                    $photoPath = $row['profile_photo_path'] ?? null;
                     $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                     $initials = strtoupper(substr($row['student'] ?? 'ST', 0, 2));
+                    $dec = strtoupper((string) ($row['decision'] ?? 'REJECTED'));
+                    $outcomePrefix = match($dec) {
+                        'APPROVED' => '&#10003; ',
+                        'SUBMITTED' => '&#10003; ',
+                        'DUPLICATE', 'ALREADY_SUBMITTED' => '&#9888; ',
+                        default => '&#10005; ',
+                    };
+                    $outcomeText = match($dec) {
+                        'DUPLICATE' => 'ALREADY USED',
+                        'APPROVED' => 'VERIFIED',
+                        'SUBMITTED' => 'EXIT VERIFIED',
+                        default => $dec,
+                    };
                 @endphp
                 <article class="recent-scan-item">
                     <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-                        <div style="width:30px;height:30px;border-radius:9999px;background:var(--bg-2, #f1f5f9);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                        <div style="position:relative;width:30px;height:30px;border-radius:8px;background:var(--bg-2);border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2);flex-shrink:0">
+                            <span>{{ $initials }}</span>
                             @if($photoUrl)
-                                <img src="{{ $photoUrl }}" alt="{{ $row['student'] }}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
-                            @else
-                                <span>{{ $initials }}</span>
+                                <img src="{{ $photoUrl }}" alt="{{ $row['student'] }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                             @endif
                         </div>
                         <div style="min-width:0;flex:1">
                             <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px">{{ $row['student'] ?? 'Student unavailable' }}</strong>
-                            <div class="recent-scan-meta mono" style="font-size:11px">{{ $row['matric_no'] ?? 'No matric' }}</div>
+                            <div class="recent-scan-meta mono" style="font-size:11px">
+                                {{ $row['matric_no'] ?? 'No matric' }}@if(!empty($row['course_code'])) &middot; {{ $row['course_code'] }}@endif
+                            </div>
                         </div>
                     </div>
                     <div class="recent-scan-top" style="margin-top:2px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                        <span class="ex-badge {{ $row['decision'] ?? 'REJECTED' }}">{{ ($row['decision'] ?? '') === 'DUPLICATE' ? 'ALREADY USED' : (($row['decision'] ?? '') === 'APPROVED' ? 'VERIFIED' : ($row['decision'] ?? 'RECORDED')) }}</span>
+                        <span class="ex-badge {{ $dec }}">{!! $outcomePrefix !!}{{ $outcomeText }}</span>
                         @if(!empty($row['scan_classification']))
                             <span class="ex-badge" style="font-size:9px;font-weight:700;
-                                @if($row['scan_classification'] === 'early_scan') background:#e0f2fe;color:#0369a1;
-                                @elseif($row['scan_classification'] === 'regular_scan') background:#dcfce7;color:#15803d;
-                                @elseif($row['scan_classification'] === 'late_scan') background:#fef3c7;color:#b45309;
-                                @else background:#f1f5f9;color:#475569; @endif">
+                                @if($row['scan_classification'] === 'early_scan') background:rgba(51,71,95,.1);color:var(--navy);
+                                @elseif($row['scan_classification'] === 'regular_scan') background:rgba(85,117,101,.13);color:var(--emerald);
+                                @elseif($row['scan_classification'] === 'late_scan') background:rgba(166,118,59,.13);color:var(--amber);
+                                @else background:var(--bg-2);color:var(--ink-3); @endif">
                                 {{ ucwords(str_replace('_', ' ', $row['scan_classification'])) }}
                             </span>
                         @endif
                     </div>
                     <div class="recent-scan-meta mono" style="margin-top:4px">{{ $row['time'] ?? 'No time' }}</div>
                     @if(! empty($row['detail_url']))
-                        <a class="ex-action secondary" href="{{ $row['detail_url'] }}" style="justify-self:start;margin-top:6px;min-height:26px;padding:0 8px;font-size:11px">View</a>
+                        <a class="ex-action secondary" href="{{ $row['detail_url'] }}" style="justify-self:start;margin-top:6px;min-height:26px;padding:0 8px;font-size:11px">Inspect</a>
                     @endif
                 </article>
             @empty
@@ -373,7 +441,7 @@
 <section style="margin-top:20px">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
         <h2 style="margin:0;font-size:15px;font-weight:900;color:var(--ink)">Today's Assessments</h2>
-        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}">View all</a>
+        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}">Open Schedule</a>
     </div>
     <div style="display:grid;gap:9px">
         @foreach($todaysExams as $exam)
@@ -385,30 +453,45 @@
                     default  => 'Exam',
                 };
                 $typeColour = match($exam->assessment_type ?? 'exam') {
-                    'test'   => 'color:var(--emerald);background:rgba(5,150,105,.1)',
-                    'makeup' => 'color:var(--amber);background:rgba(180,83,9,.1)',
-                    default  => 'color:var(--navy);background:rgba(15,32,80,.08)',
+                    'test'   => 'color:var(--emerald);background:rgba(85,117,101,.11)',
+                    'makeup' => 'color:var(--amber);background:rgba(166,118,59,.11)',
+                    default  => 'color:var(--navy);background:rgba(51,71,95,.09)',
                 };
                 $timeStr = substr($exam->start_time ?? '', 0, 5) . ($exam->end_time ? ' – ' . substr($exam->end_time, 0, 5) : '');
+                $ttStat = ($attendanceStatsByTimetable ?? [])[$exam->id] ?? ['enrolled' => 0, 'checked_in' => 0, 'submitted' => 0];
+                $scanCount = (int) (($scanCountsByTimetable ?? collect())->get($exam->id, 0));
+                $canStartNow = isset($exam->time_status) && $exam->time_status->can_start_session;
             @endphp
-            <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:{{ $isActive ? 'rgba(85,117,101,.06)' : '#fff' }};{{ $isActive ? 'border-color:rgba(85,117,101,.3)' : '' }}">
-                <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid {{ $isActive ? 'rgba(85,117,101,.34)' : 'var(--line)' }};border-radius:12px;background:{{ $isActive ? 'rgba(85,117,101,.06)' : '#fff' }}">
+                <div style="flex:1;min-width:200px">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px">
                         <strong style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:900;color:var(--navy)">{{ $exam->course_code }}</strong>
                         <span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;{{ $typeColour }}">{{ $typeLabel }}</span>
-                        @if($isActive)<span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;color:var(--emerald);background:rgba(5,150,105,.1)">ACTIVE</span>@endif
+                        @if(!empty($exam->examination_title))
+                            <span style="font-size:10.5px;font-weight:700;color:var(--ink-3)">{{ $exam->examination_reference ? $exam->examination_reference . ' · ' : '' }}{{ $exam->examination_title }}</span>
+                        @endif
+                        @if($isActive)<span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;color:var(--emerald);background:rgba(85,117,101,.12)">&#9679; ACTIVE</span>@endif
+                        @if(isset($exam->time_status))<span style="font-size:11px;font-weight:700;color:var(--ink-3)">{{ $exam->time_status->badge_label }}</span>@endif
                     </div>
-                    <div style="font-size:11px;color:var(--ink-3)">{{ $timeStr }} &middot; {{ $exam->venue }}</div>
+                    <div style="font-size:12px;font-weight:700;color:var(--ink);margin-bottom:2px">{{ $exam->course_title ?? 'Assessment' }}</div>
+                    <div style="font-size:11px;color:var(--ink-3)">
+                        {{ $timeStr }} &middot; {{ $exam->venue }}
+                        &middot; {{ $ttStat['enrolled'] }} eligible &middot; {{ $ttStat['checked_in'] }} checked in &middot; {{ $ttStat['submitted'] }} submitted
+                    </div>
                 </div>
-                @php $scanCount = (int) (($scanCountsByTimetable ?? collect())->get($exam->id, 0)); @endphp
-                @if($scanCount > 0)
-                    <a class="ex-action secondary" href="{{ route('examiner.assessments.export', ['timetableId' => $exam->id]) }}" style="flex-shrink:0;font-size:11px;min-height:32px;padding:0 10px">Export Report</a>
-                @endif
-                @if(!$isActive)
-                    <a class="ex-action" href="{{ route('examiner.today-exams') }}" style="flex-shrink:0;font-size:12px;min-height:34px;padding:0 12px">Manage</a>
-                @else
-                    <span style="flex-shrink:0;font-size:11px;font-weight:800;color:var(--emerald)">Scanning</span>
-                @endif
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">
+                    @if($scanCount > 0)
+                        <a class="ex-action secondary" href="{{ route('examiner.assessments.export', ['timetableId' => $exam->id]) }}" style="font-size:11px;min-height:32px;padding:0 10px">Export</a>
+                    @endif
+                    <a class="ex-action secondary" href="{{ route('examiner.assessments.show', $exam->id) }}" style="font-size:11px;min-height:32px;padding:0 10px">Workspace &rarr;</a>
+                    @if(!$isActive && $canStartNow)
+                        <button type="button" class="ex-action js-dash-start-sess" data-ttid="{{ $exam->id }}" style="font-size:11.5px;min-height:32px;padding:0 12px">Start Session</button>
+                    @elseif(!$isActive)
+                        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}" style="font-size:11px;min-height:32px;padding:0 10px">Today's Exams</a>
+                    @else
+                        <span style="font-size:11px;font-weight:800;color:var(--emerald)">Scanning Active</span>
+                    @endif
+                </div>
             </div>
         @endforeach
     </div>
@@ -428,7 +511,7 @@
 <section style="margin-top:20px">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
         <h2 style="margin:0;font-size:15px;font-weight:900;color:var(--ink)">Your Assigned Assessments</h2>
-        <span style="font-size:11px;color:var(--ink-4);font-weight:700">{{ ($assignedAssessments ?? collect())->count() }} assigned</span>
+        <a href="{{ route('examiner.assessments') }}" style="font-size:11px;color:var(--navy);font-weight:700;text-decoration:none">{{ ($assignedAssessments ?? collect())->count() }} assigned &middot; View directory &rarr;</a>
     </div>
     @if($upcomingAssigned->isEmpty() && ($assignedAssessments ?? collect())->isEmpty())
         <div style="padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg-2)">
@@ -448,9 +531,9 @@
                         default  => 'Exam',
                     };
                     $typeColour = match($exam->assessment_type ?? 'exam') {
-                        'test'   => 'color:var(--emerald);background:rgba(5,150,105,.1)',
-                        'makeup' => 'color:var(--amber);background:rgba(180,83,9,.1)',
-                        default  => 'color:var(--navy);background:rgba(15,32,80,.08)',
+                        'test'   => 'color:var(--emerald);background:rgba(85,117,101,.11)',
+                        'makeup' => 'color:var(--amber);background:rgba(166,118,59,.11)',
+                        default  => 'color:var(--navy);background:rgba(51,71,95,.09)',
                     };
                     $timeStr = substr((string)($exam->start_time ?? ''), 0, 5)
                         . (!empty($exam->end_time) ? ' – ' . substr((string) $exam->end_time, 0, 5) : '');
@@ -459,8 +542,8 @@
                         : 'Date not set';
                     $studentCount = (int) ($exam->student_count ?? 0);
                 @endphp
-                <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff">
-                    <div style="flex:1;min-width:0">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff">
+                    <div style="flex:1;min-width:200px">
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
                             <strong style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:900;color:var(--navy)">{{ $exam->course_code ?? '—' }}</strong>
                             <span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;{{ $typeColour }}">{{ $typeLabel }}</span>
@@ -470,9 +553,10 @@
                             {{ $dateStr }}
                             @if($timeStr) &middot; {{ $timeStr }}@endif
                             @if(!empty($exam->venue)) &middot; {{ $exam->venue }}@endif
-                            @if($studentCount > 0) &middot; {{ $studentCount }} student{{ $studentCount !== 1 ? 's' : '' }}@endif
+                            @if($studentCount > 0) &middot; {{ $studentCount }} eligible candidate{{ $studentCount !== 1 ? 's' : '' }}@endif
                         </div>
                     </div>
+                    <a href="{{ route('examiner.assessments.show', $exam->id) }}" class="ex-action secondary" style="min-height:32px;padding:0 12px;font-size:11.5px;flex-shrink:0">Workspace &rarr;</a>
                 </div>
             @endforeach
         </div>
@@ -521,18 +605,21 @@
     }
     function setDiagnostic(id, message, mode = '') {
         const element = document.getElementById(id);
+        if (!element) return;
         element.className = `scanner-diagnostic ${mode}`;
-        element.querySelector('b').textContent = message;
+        const b = element.querySelector('b');
+        if (b) b.textContent = message;
     }
     function updateReaderDiagnostic() {
         const ready = typeof window.jsQR === 'function';
         setDiagnostic('diagLibrary', ready ? 'Reader ready' : 'Reader unavailable', ready ? 'ok' : 'error');
     }
     function setScannerControls(mode) {
+        if (!scannerStage) return;
         scannerStage.dataset.state = mode;
-        startBtn.classList.toggle('scanner-control-hidden', mode === 'active');
-        stopBtn.classList.toggle('scanner-control-hidden', mode !== 'active');
-        retryBtn.classList.toggle('scanner-control-hidden', mode !== 'error');
+        startBtn?.classList.toggle('scanner-control-hidden', mode === 'active');
+        stopBtn?.classList.toggle('scanner-control-hidden', mode !== 'active');
+        retryBtn?.classList.toggle('scanner-control-hidden', mode !== 'error');
     }
     function normalizeStatus(status) { return String(status || 'REJECTED').toUpperCase(); }
     function escapeHtml(value) {
@@ -886,19 +973,26 @@
         setState('Retrying pending QR with the verification server...');
         await verifyQr(pendingRawPayload);
     }
+    function decisionPrefix(status) {
+        const s = normalizeStatus(status);
+        if (s === 'APPROVED' || s === 'CONFIRMED' || s === 'SUBMITTED') return '✓ ';
+        if (s === 'DUPLICATE' || s === 'USED' || s === 'ALREADY_SUBMITTED') return '⚠ ';
+        return '✕ ';
+    }
     function renderResult(result) {
         const status = normalizeStatus(result.status);
         const label = result.display_status || decisionLabel(status);
+        const prefix = decisionPrefix(status);
         const student = result.student || {};
         const access = result.exam_access || {};
         const detailLink = result.detail_url
-            ? `<div style="margin-top:12px"><a class="ex-action secondary" href="${result.detail_url}">View</a></div>`
+            ? `<div style="margin-top:12px"><a class="ex-action secondary" href="${result.detail_url}">Inspect Record</a></div>`
             : '';
         latestResult.innerHTML = `
             <div class="ex-record">
                 <div class="ex-record-top">
-                    <strong>${escapeHtml(label)}</strong>
-                    <span class="ex-badge ${status}">${escapeHtml(label)}</span>
+                    <strong>${escapeHtml(prefix + label)}</strong>
+                    <span class="ex-badge ${status}">${escapeHtml(prefix + label)}</span>
                 </div>
                 <div class="result-grid">
                     <div><span>Student</span><b>${escapeHtml(student.full_name || 'Student unavailable')}</b></div>
@@ -1058,28 +1152,30 @@
         scanFrame.classList.remove('detected');
         if (scanning) setState('Camera active, ready to scan.', 'active');
     }
-    startBtn.addEventListener('click', startScanner);
-    stopBtn.addEventListener('click', () => { stopScanner(); setState('Camera stopped. Start again when ready.', 'idle'); });
-    retryBtn.addEventListener('click', startScanner);
-    document.getElementById('retryPending').addEventListener('click', retryPendingVerification);
-    document.getElementById('retryPendingTop').addEventListener('click', retryPendingVerification);
-    document.getElementById('clearPending').addEventListener('click', clearPending);
+    startBtn?.addEventListener('click', startScanner);
+    stopBtn?.addEventListener('click', () => { stopScanner(); setState('Camera stopped. Start again when ready.', 'idle'); });
+    retryBtn?.addEventListener('click', startScanner);
+    document.getElementById('retryPending')?.addEventListener('click', retryPendingVerification);
+    document.getElementById('retryPendingTop')?.addEventListener('click', retryPendingVerification);
+    document.getElementById('clearPending')?.addEventListener('click', clearPending);
     window.addEventListener('online', updateConnectionStatus);
     window.addEventListener('offline', updateConnectionStatus);
-    document.getElementById('verifyClose').addEventListener('click', closeOverlay);
-    document.getElementById('verifyCloseTop').addEventListener('click', closeOverlay);
-    overlay.addEventListener('click', event => { if (event.target === overlay) closeOverlay(); });
+    document.getElementById('verifyClose')?.addEventListener('click', closeOverlay);
+    document.getElementById('verifyCloseTop')?.addEventListener('click', closeOverlay);
+    overlay?.addEventListener('click', event => { if (event.target === overlay) closeOverlay(); });
     window.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !overlay.hidden) closeOverlay();
+        if (event.key === 'Escape' && overlay && !overlay.hidden) closeOverlay();
     });
     window.addEventListener('beforeunload', stopScanner);
     setInterval(updateConnectionStatus, 15000);
     window.addEventListener('cernix:scanner-ready', updateReaderDiagnostic);
     window.addEventListener('load', updateReaderDiagnostic);
-    updateReaderDiagnostic();
-    setScannerControls('idle');
-    scannerStage.dataset.state = 'idle';
-    updateConnectionStatus();
+    if (scannerStage) {
+        updateReaderDiagnostic();
+        setScannerControls('idle');
+        scannerStage.dataset.state = 'idle';
+        updateConnectionStatus();
+    }
 
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('autostart') === '1' && startBtn) {
@@ -1134,6 +1230,29 @@
             });
         });
     }
+
+    // Inline start session from Today's Assessments cards on dashboard
+    document.querySelectorAll('.js-dash-start-sess').forEach(btn => {
+        btn.addEventListener('click', async function() {
+            const ttid = this.dataset.ttid;
+            if (!ttid) return;
+            this.disabled = true;
+            this.textContent = 'Starting...';
+            try {
+                const res = await fetch('{{ route('examiner.scan-session.start') }}', {
+                    method: 'POST',
+                    headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ timetable_id: parseInt(ttid, 10) })
+                });
+                const payload = await res.json().catch(() => ({}));
+                if (res.ok && payload.success) {
+                    window.location.href = '{{ route('examiner.dashboard') }}?autostart=1';
+                    return;
+                }
+            } catch (_) {}
+            window.location.href = '{{ route('examiner.today-exams') }}';
+        });
+    });
 
     // Elapsed time display for active session
     const elapsedEl = document.getElementById('sessionElapsed');

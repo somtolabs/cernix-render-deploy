@@ -54,15 +54,25 @@
 
 <div class="admin-page-head">
     <div>
-        <div class="cx-eyebrow">Profile Verification</div>
-        <h1>Photo Change Requests
-            @if($pendingCount > 0)
-                <span style="font-size:18px;font-weight:700;color:var(--amber);margin-left:8px">{{ $pendingCount }} pending</span>
-            @endif
-        </h1>
-        <p>Students request permission to replace their locked profile photo. Approving unlocks the photo for exactly one new upload.</p>
+        <div class="cx-eyebrow">Identity &amp; Photo Verification</div>
+        <h1>Photo Change Requests</h1>
+        <p>Compare locked profile photographs against requested replacement reasons. Approving unlocks exactly one new upload.</p>
     </div>
 </div>
+
+{{-- Unified Identity Review Tabs --}}
+<nav style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:10px" aria-label="Photo review queues">
+    <a style="display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:800;text-decoration:none;color:var(--ink-2);background:#fff;border:1px solid var(--line)"
+       href="{{ route('admin.photo-approvals') }}">
+        Identity Submissions
+        @if(($pendingApprovalCount ?? 0) > 0)<span class="mono" style="font-size:11px;color:var(--amber)">{{ $pendingApprovalCount }} pending</span>@endif
+    </a>
+    <a style="display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:800;text-decoration:none;color:#fff;background:var(--navy);border:1px solid var(--navy)"
+       href="{{ route('admin.profile-photo-change-requests') }}">
+        Photo Change Requests
+        @if($pendingCount > 0)<span class="mono" style="font-size:11px;opacity:.85">{{ $pendingCount }} pending</span>@endif
+    </a>
+</nav>
 
 @if(session('status'))
     <div class="admin-notice success" style="margin-bottom:16px">{{ session('status') }}</div>
@@ -110,7 +120,10 @@
                                 &middot; Submitted {{ $submittedAt }}
                             </div>
                         </div>
-                        <span class="chip {{ $statusBadge($req->status) }}">{{ $labels[$req->status] ?? $req->status }}</span>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                            <span class="chip {{ $statusBadge($req->status) }}">{{ $labels[$req->status] ?? $req->status }}</span>
+                            <a class="admin-action ghost" style="min-height:28px;padding:0 10px;font-size:11px" href="{{ route('admin.students.show', $req->matric_no) }}">Student Profile &rarr;</a>
+                        </div>
                     </div>
                     <div class="pc-body">
                         <div class="pc-col pc-col-photo">

@@ -29,6 +29,9 @@ Route::get('/student/exam-access-id/{timetable}', [StudentDashboardController::c
     ->whereNumber('timetable')
     ->name('student.exam-access-id.course');
 Route::get('/student/timetable', [StudentDashboardController::class, 'timetable'])->name('student.timetable');
+Route::get('/student/assessments/{timetable}', [StudentDashboardController::class, 'assessmentShow'])
+    ->whereNumber('timetable')
+    ->name('student.assessments.show');
 Route::get('/student/payment', [StudentDashboardController::class, 'payment'])->name('student.payment');
 Route::get('/student/generate-exam-pass', [StudentDashboardController::class, 'generateExamPass'])->name('student.generate-exam-pass');
 Route::post('/student/generate-exam-pass', [StudentDashboardController::class, 'storeExamPass'])->name('student.generate-exam-pass.store');
@@ -120,6 +123,10 @@ Route::get('/admin/examiners/{examiner}', [AdminWebController::class, 'examinerS
 Route::get('/admin/payments', [AdminWebController::class, 'payments'])->name('admin.payments');
 Route::get('/admin/payments/student/{student}', [AdminWebController::class, 'paymentShowByStudent'])->where('student', '.*')->name('admin.payments.student.show');
 Route::get('/admin/payments/{rrr}', [AdminWebController::class, 'paymentShow'])->where('rrr', '.*')->name('admin.payments.show');
+Route::get('/admin/examinations/{examination}', [AdminWebController::class, 'examinationShow'])->whereNumber('examination')->name('admin.examinations.show');
+Route::post('/admin/examinations', [AdminWebController::class, 'examinationStore'])->name('admin.examinations.store');
+Route::put('/admin/examinations/{examination}', [AdminWebController::class, 'examinationUpdate'])->whereNumber('examination')->name('admin.examinations.update');
+Route::delete('/admin/examinations/{examination}', [AdminWebController::class, 'examinationDestroy'])->whereNumber('examination')->name('admin.examinations.destroy');
 Route::get('/admin/timetable', [AdminWebController::class, 'timetable'])->name('admin.timetable');
 Route::post('/admin/timetable', [AdminWebController::class, 'timetableStore'])->name('admin.timetable.store');
 Route::put('/admin/timetable/{entry}', [AdminWebController::class, 'timetableUpdate'])->name('admin.timetable.update');

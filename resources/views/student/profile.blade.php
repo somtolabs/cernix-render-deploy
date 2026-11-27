@@ -568,11 +568,10 @@
     {{-- ── 1. Hero Student Identity Anchor ─────────────────────────────────── --}}
     <section class="sp-hero" aria-label="Student Identity Overview">
         <div class="sp-hero-avatar-wrap">
-            <div class="sp-hero-avatar">
+            <div class="sp-hero-avatar" style="position:relative">
+                <span>{{ $pInitials }}</span>
                 @if($hasProfilePhoto)
-                    <img src="{{ url('/photo-thumb/' . rawurlencode(ltrim(str_replace('\\', '/', $student->profile_photo_path), '/'))) }}" alt="{{ $student->full_name }}" onerror="this.remove()">
-                @else
-                    <span>{{ $pInitials }}</span>
+                    <img src="{{ url('/photo-thumb/' . rawurlencode(ltrim(str_replace('\\', '/', $student->profile_photo_path), '/'))) }}" alt="{{ $student->full_name }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                 @endif
             </div>
             @if($photoStatus === 'approved')
@@ -706,14 +705,13 @@
                     @endif
                 </div>
 
-                <div class="sp-doc-preview-box">
+                <div class="sp-doc-preview-box" style="position:relative">
+                    <div class="sp-doc-placeholder">
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="7" r="4"/><path d="M3 18c0-3.5 3.5-6 7-6s7 2.5 7 6"/></svg>
+                        <span>No photo on file</span>
+                    </div>
                     @if($hasProfilePhoto)
-                        <img src="{{ url('/photo-thumb/' . rawurlencode(ltrim(str_replace('\\', '/', $student->profile_photo_path), '/'))) }}" alt="Profile photo on file" onerror="this.remove()">
-                    @else
-                        <div class="sp-doc-placeholder">
-                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="7" r="4"/><path d="M3 18c0-3.5 3.5-6 7-6s7 2.5 7 6"/></svg>
-                            <span>No photo on file</span>
-                        </div>
+                        <img src="{{ url('/photo-thumb/' . rawurlencode(ltrim(str_replace('\\', '/', $student->profile_photo_path), '/'))) }}" alt="Profile photo on file" style="position:relative;z-index:1;width:100%;height:100%;object-fit:cover;background:#fff" onerror="this.style.display='none'">
                     @endif
                 </div>
 

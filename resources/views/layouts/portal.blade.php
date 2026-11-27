@@ -38,6 +38,7 @@
             --ink-3:   #6f7882;
             --ink-4:   #969da4;
             --accent:  var(--navy);
+            --cx-navy: var(--navy);
             --radius:  16px;
             --radius-sm: 10px;
             --shadow-sm: 0 1px 2px rgba(34,42,51,.05);
@@ -92,10 +93,11 @@
             display: inline-flex; align-items: center; gap: 4px;
             padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
         }
-        .chip.emerald { background: rgba(85,117,101,.1); color: var(--emerald); }
-        .chip.red     { background: rgba(138,91,91,.1);  color: var(--red); }
-        .chip.amber   { background: rgba(138,117,85,.1); color: var(--amber); }
-        .chip.navy    { background: var(--navy); color: #fff; }
+        .chip.emerald { background: rgba(85,117,101,.11); color: var(--emerald); }
+        .chip.red     { background: rgba(138,91,91,.11);  color: var(--red); }
+        .chip.amber   { background: rgba(138,117,85,.11); color: var(--amber); }
+        .chip.navy    { background: rgba(51,71,95,.1);    color: var(--navy); }
+        .chip.neutral { background: rgba(95,112,130,.08); color: var(--ink-3); }
 
         /* Pulse dot */
         .pulse-dot {

@@ -409,6 +409,34 @@ class AdminManagementWebTest extends TestCase
         }
     }
 
+    public function test_photo_approvals_comparison_and_admin_dashboard_non_duplicative_metrics(): void
+    {
+        $superAdmin = DB::table('examiners')->where('username', 'superadmin')->first()
+            ?? DB::table('examiners')->where('username', 'admin1')->first();
+
+        $student = $this->createStudentRecord();
+        DB::table('students')->where('matric_no', $student['matric_no'])->update([
+            'photo_status' => 'pending_admin_approval',
+        ]);
+
+        $this->withSession($this->adminSession($superAdmin))
+            ->get(route('admin.photo-approvals'))
+            ->assertOk()
+            ->assertSee('Identity Submissions')
+            ->assertSee('Photo Change Requests')
+            ->assertSee('Submitted Verification Selfie')
+            ->assertSee('Previous Review History');
+
+        $dash = $this->withSession($this->adminSession($superAdmin))
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertSame(1, substr_count($dash, 'QR Passes Issued'));
+        $this->assertSame(1, substr_count($dash, 'Identity Review Queue'));
+        $this->assertSame(0, substr_count($dash, 'Pending Photo Approvals'));
+    }
+
     private function adminSession(object $account): array
     {
         return [

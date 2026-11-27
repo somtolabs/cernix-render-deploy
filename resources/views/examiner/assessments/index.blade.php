@@ -215,9 +215,12 @@
         <div class="as-card {{ $isActive ? 'is-active' : '' }}">
             <div class="as-card-head">
                 <div>
-                    <div style="display:flex;align-items:center;gap:10px">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                         <span class="as-course-code">{{ $a->course_code }}</span>
                         <span class="as-type-badge">{{ ucfirst($a->assessment_type ?? 'exam') }}</span>
+                        @if(!empty($a->examination_title))
+                            <span style="font-size:11px;font-weight:700;color:var(--navy);background:rgba(51,71,95,.08);padding:2px 8px;border-radius:5px">{{ $a->examination_reference ? $a->examination_reference . ' · ' : '' }}{{ $a->examination_title }}</span>
+                        @endif
                         @if($isActive)
                             <span class="ex-badge APPROVED" style="font-size:10px">Active Scanning Session</span>
                         @endif

@@ -123,7 +123,7 @@
         text-align: left;
     }
     .aws-table th {
-        background: rgba(235,241,255,.3);
+        background: var(--bg-2);
         padding: 12px 16px;
         font-size: 11px;
         font-weight: 700;
@@ -155,10 +155,10 @@
         text-transform: uppercase;
         letter-spacing: .04em;
     }
-    .aws-status-pill.submitted { background: rgba(5,150,105,.12); color: #047857; }
-    .aws-status-pill.writing { background: rgba(30,58,138,.1); color: var(--cx-navy); }
-    .aws-status-pill.flagged { background: rgba(217,119,6,.12); color: #b45309; }
-    .aws-status-pill.absent { background: rgba(100,116,139,.12); color: #475569; }
+    .aws-status-pill.submitted { background: rgba(85,117,101,.14); color: var(--emerald); }
+    .aws-status-pill.writing { background: rgba(51,71,95,.1); color: var(--navy); }
+    .aws-status-pill.flagged { background: rgba(166,118,59,.14); color: var(--amber); }
+    .aws-status-pill.absent { background: var(--bg-2); color: var(--ink-3); }
 
     /* Mobile Roster Cards */
     .aws-roster-cards {
@@ -190,10 +190,11 @@
         flex: 1;
     }
     .roster-card-avatar {
+        position: relative;
         width: 38px;
         height: 38px;
-        border-radius: 50%;
-        background: var(--bg-2, #f1f5f9);
+        border-radius: 8px;
+        background: var(--bg-2, #f5f5f2);
         border: 1px solid var(--line, #e2e8f0);
         overflow: hidden;
         display: grid;
@@ -204,6 +205,8 @@
         flex-shrink: 0;
     }
     .roster-card-avatar img {
+        position: absolute;
+        inset: 0;
         width: 100%;
         height: 100%;
         object-fit: cover;
@@ -437,13 +440,13 @@
                 @endif
                 @if(isset($timeStatus))
                     <span class="ex-badge" style="font-size:11px;font-weight:700;
-                        @if($timeStatus->isEarlyScanning()) background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;
-                        @elseif($timeStatus->isInProgress()) background:#dcfce7;color:#15803d;border:1px solid #bbf7d0;
-                        @elseif($timeStatus->isLateScanning()) background:#fef3c7;color:#b45309;border:1px solid #fde68a;
-                        @elseif($timeStatus->isUpcoming()) background:#f1f5f9;color:#475569;border:1px solid #e2e8f0;
-                        @elseif($timeStatus->isEnded()) background:#f8fafc;color:#64748b;border:1px solid #cbd5e1;
-                        @elseif($timeStatus->isInvalidSchedule()) background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;
-                        @else background:#f1f5f9;color:#475569; @endif">
+                        @if($timeStatus->isEarlyScanning()) background:rgba(51,71,95,.12);color:var(--navy);border:1px solid rgba(51,71,95,.24);
+                        @elseif($timeStatus->isInProgress()) background:rgba(85,117,101,.13);color:var(--emerald);border:1px solid rgba(85,117,101,.28);
+                        @elseif($timeStatus->isLateScanning()) background:rgba(166,118,59,.13);color:var(--amber);border:1px solid rgba(166,118,59,.28);
+                        @elseif($timeStatus->isUpcoming()) background:var(--bg-2);color:var(--ink-3);border:1px solid var(--line);
+                        @elseif($timeStatus->isEnded()) background:var(--bg-2);color:var(--ink-3);border:1px solid var(--line);
+                        @elseif($timeStatus->isInvalidSchedule()) background:rgba(138,91,91,.13);color:var(--red);border:1px solid rgba(138,91,91,.28);
+                        @else background:var(--bg-2);color:var(--ink-3); @endif">
                         {{ $timeStatus->badge_label }}
                     </span>
                 @endif
@@ -463,8 +466,25 @@
         <div class="aws-meta-item">Venue: <strong>{{ $assessment->venue }}</strong></div>
         <div class="aws-meta-item">Department: <strong>{{ $assessment->dept_name ?? 'N/A' }}</strong> ({{ $assessment->level }}L)</div>
         <div class="aws-meta-item">Invigilating Examiner: <strong>{{ $assessment->examiner_name ?? 'Unassigned' }}</strong></div>
+        @if(!empty($assessment->examination_title))
+            <div class="aws-meta-item">Examination: <strong>{{ $assessment->examination_title }}@if(!empty($assessment->examination_reference)) ({{ $assessment->examination_reference }})@endif</strong></div>
+        @endif
     </div>
+    @if(($siblingAssessments ?? collect())->count() > 1)
+        <div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-4)">Other Courses in {{ $assessment->examination_reference ?? 'Examination' }}:</span>
+            @foreach($siblingAssessments as $sib)
+                @if((int)$sib->id === (int)$assessment->id)
+                    <span class="ex-badge" style="background:var(--navy);color:#fff;font-size:11px">{{ $sib->course_code }} (Current)</span>
+                @else
+                    <a href="{{ route('examiner.assessments.show', $sib->id) }}" class="ex-action secondary" style="min-height:26px;padding:0 10px;font-size:11px">{{ $sib->course_code }}</a>
+                @endif
+            @endforeach
+        </div>
+    @endif
 </div>
+
+<div id="awsToast" role="status" aria-live="polite" style="display:none;position:fixed;bottom:20px;right:20px;max-width:360px;z-index:60;padding:12px 16px;border-radius:10px;font-size:13px;font-weight:700;background:#fff;border:1px solid var(--line);box-shadow:0 8px 24px rgba(15,23,42,.12)"></div>
 
 {{-- Summary Metric Cards --}}
 <div class="aws-grid-stats">
@@ -478,7 +498,7 @@
     </div>
     <div class="aws-stat-card">
         <div class="aws-stat-label">Still Writing</div>
-        <div class="aws-stat-num" style="color:#0284c7">{{ $metrics['total_writing'] }}</div>
+        <div class="aws-stat-num" style="color:var(--navy)">{{ $metrics['total_writing'] }}</div>
     </div>
     <div class="aws-stat-card">
         <div class="aws-stat-label">Submitted</div>
@@ -486,11 +506,11 @@
     </div>
     <div class="aws-stat-card">
         <div class="aws-stat-label">Flagged</div>
-        <div class="aws-stat-num" style="color:#d97706">{{ $metrics['total_flagged'] }}</div>
+        <div class="aws-stat-num" style="color:var(--amber)">{{ $metrics['total_flagged'] }}</div>
     </div>
     <div class="aws-stat-card">
         <div class="aws-stat-label">Absent</div>
-        <div class="aws-stat-num" style="color:#64748b">{{ $metrics['total_absent'] }}</div>
+        <div class="aws-stat-num" style="color:var(--ink-3)">{{ $metrics['total_absent'] }}</div>
     </div>
     <div class="aws-stat-card">
         <div class="aws-stat-label">Total Scans</div>
@@ -502,14 +522,17 @@
 <div style="margin-bottom:32px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:12px">
         <div>
-            <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0">Assigned Student Roster & Submissions</h2>
-            <p style="font-size:13px;color:var(--ink-3);margin:2px 0 0">Inspect rostered students, check-in stamps, and mark physical paper script submissions.</p>
+            <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0">Assigned Student Roster &amp; Submissions</h2>
+            <p style="font-size:13px;color:var(--ink-3);margin:2px 0 0">Search eligible candidates, check entry timestamps, and confirm physical script submissions.</p>
         </div>
-        <div class="aws-tabs" style="margin-bottom:0;border-bottom:none;padding-bottom:0">
-            <button class="aws-tab-btn active" onclick="filterRoster('all', this)">All ({{ $roster->count() }})</button>
-            <button class="aws-tab-btn" onclick="filterRoster('writing', this)">Still Writing ({{ $metrics['total_writing'] }})</button>
-            <button class="aws-tab-btn" onclick="filterRoster('submitted', this)">Submitted ({{ $metrics['total_submitted'] }})</button>
-            <button class="aws-tab-btn" onclick="filterRoster('absent', this)">Absent ({{ $metrics['total_absent'] }})</button>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <input type="search" id="rosterSearch" placeholder="Search name or matric..." oninput="applyRosterFilters()" style="padding:6px 11px;border:1px solid var(--line-2);border-radius:8px;font-size:12.5px;min-height:34px;min-width:190px;background:#fff;color:var(--ink)">
+            <div class="aws-tabs" style="margin-bottom:0;border-bottom:none;padding-bottom:0">
+                <button class="aws-tab-btn active" onclick="filterRoster('all', this)">All ({{ $roster->count() }})</button>
+                <button class="aws-tab-btn" onclick="filterRoster('writing', this)">Still Writing ({{ $metrics['total_writing'] }})</button>
+                <button class="aws-tab-btn" onclick="filterRoster('submitted', this)">Submitted ({{ $metrics['total_submitted'] }})</button>
+                <button class="aws-tab-btn" onclick="filterRoster('absent', this)">Absent ({{ $metrics['total_absent'] }})</button>
+            </div>
         </div>
     </div>
 
@@ -531,16 +554,15 @@
                     <tr class="roster-row" data-status="{{ $s['status'] }}" id="row-{{ $s['matric_no'] }}">
                         <td>
                             @php
-                                $photoPath = $s['profile_photo_path'] ?? $s['photo_path'] ?? null;
+                                $photoPath = $s['profile_photo_path'] ?? null;
                                 $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                                 $initials = strtoupper(substr($s['full_name'] ?? 'ST', 0, 2));
                             @endphp
                             <div style="display:flex;align-items:center;gap:10px">
-                                <div style="width:34px;height:34px;border-radius:9999px;background:var(--bg-2, #f1f5f9);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:11px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                                <div style="position:relative;width:34px;height:34px;border-radius:8px;background:var(--bg-2, #f5f5f2);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:11px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                                    <span>{{ $initials }}</span>
                                     @if($photoUrl)
-                                        <img src="{{ $photoUrl }}" alt="{{ $s['full_name'] }}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
-                                    @else
-                                        <span>{{ $initials }}</span>
+                                        <img src="{{ $photoUrl }}" alt="{{ $s['full_name'] }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                                     @endif
                                 </div>
                                 <div style="font-weight:700">{{ $s['full_name'] }}</div>
@@ -599,17 +621,16 @@
     <div class="aws-roster-cards" style="display:none;flex-direction:column;gap:10px" id="rosterCards">
         @forelse($roster as $s)
             @php
-                $photoPath = $s['profile_photo_path'] ?? $s['photo_path'] ?? null;
+                $photoPath = $s['profile_photo_path'] ?? null;
                 $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                 $initials = strtoupper(substr($s['full_name'] ?? 'ST', 0, 2));
             @endphp
             <div class="roster-card" data-status="{{ $s['status'] }}" id="card-{{ $s['matric_no'] }}">
                 <div class="roster-card-header">
                     <div class="roster-card-avatar">
+                        <span>{{ $initials }}</span>
                         @if($photoUrl)
                             <img src="{{ $photoUrl }}" alt="{{ $s['full_name'] }}" onerror="this.style.display='none'">
-                        @else
-                            <span>{{ $initials }}</span>
                         @endif
                     </div>
                     <div style="flex:1;min-width:0">
@@ -670,9 +691,16 @@
 
 {{-- Verification Scans Feed --}}
 <div>
-    <div style="margin-bottom:12px">
-        <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0">Verification Scans ({{ $scans->count() }})</h2>
-        <p style="font-size:13px;color:var(--ink-3);margin:2px 0 0">All QR pass scan attempts recorded under this assessment.</p>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+        <div>
+            <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0">Verification Scans ({{ $scans->count() }})</h2>
+            <p style="font-size:13px;color:var(--ink-3);margin:2px 0 0">All QR pass scan attempts recorded under this assessment.</p>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="ex-badge APPROVED" style="font-size:11px">&#10003; Verified: {{ $metrics['approved_scans'] }}</span>
+            <span class="ex-badge DUPLICATE" style="font-size:11px">&#9888; Duplicate: {{ $metrics['duplicate_scans'] }}</span>
+            <span class="ex-badge REJECTED" style="font-size:11px">&#10005; Rejected: {{ $metrics['rejected_scans'] }}</span>
+        </div>
     </div>
 
     <div class="aws-table-wrap aws-scans-table">
@@ -680,7 +708,7 @@
             <thead>
                 <tr>
                     <th>Timestamp</th>
-                    <th>Decision</th>
+                    <th>Outcome</th>
                     <th>Classification</th>
                     <th>Student Name</th>
                     <th>Matric Number</th>
@@ -691,18 +719,23 @@
             </thead>
             <tbody>
                 @forelse($scans as $scan)
+                    @php
+                        $sDec = strtoupper((string) ($scan['decision'] ?? 'REJECTED'));
+                        $sPrefix = in_array($sDec, ['APPROVED', 'SUBMITTED'], true) ? '&#10003; ' : ($sDec === 'DUPLICATE' ? '&#9888; ' : '&#10005; ');
+                        $sLabel = $sDec === 'APPROVED' ? 'Verified' : ($sDec === 'DUPLICATE' ? 'Duplicate' : ucfirst(strtolower($sDec)));
+                    @endphp
                     <tr>
                         <td style="font-family:'JetBrains Mono',monospace;font-size:12px">{{ $scan['time'] }}</td>
                         <td>
-                            <span class="ex-badge {{ $scan['decision'] }}">{{ $scan['decision'] === 'APPROVED' ? 'Verified' : $scan['decision'] }}</span>
+                            <span class="ex-badge {{ $scan['decision'] }}">{!! $sPrefix !!}{{ $sLabel }}</span>
                         </td>
                         <td>
                             @if(!empty($scan['scan_classification']))
                                 <span class="ex-badge" style="font-size:10px;font-weight:700;
-                                    @if($scan['scan_classification'] === 'early_scan') background:#e0f2fe;color:#0369a1;
-                                    @elseif($scan['scan_classification'] === 'regular_scan') background:#dcfce7;color:#15803d;
-                                    @elseif($scan['scan_classification'] === 'late_scan') background:#fef3c7;color:#b45309;
-                                    @else background:#f1f5f9;color:#475569; @endif">
+                                    @if($scan['scan_classification'] === 'early_scan') background:rgba(51,71,95,.1);color:var(--navy);
+                                    @elseif($scan['scan_classification'] === 'regular_scan') background:rgba(85,117,101,.14);color:var(--emerald);
+                                    @elseif($scan['scan_classification'] === 'late_scan') background:rgba(166,118,59,.14);color:var(--amber);
+                                    @else background:var(--bg-2);color:var(--ink-3); @endif">
                                     {{ ucwords(str_replace('_', ' ', $scan['scan_classification'])) }}
                                 </span>
                             @else
@@ -711,16 +744,15 @@
                         </td>
                         <td>
                             @php
-                                $photoPath = $scan['profile_photo_path'] ?? $scan['photo_path'] ?? null;
+                                $photoPath = $scan['profile_photo_path'] ?? null;
                                 $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                                 $initials = strtoupper(substr($scan['student'] ?? 'ST', 0, 2));
                             @endphp
                             <div style="display:flex;align-items:center;gap:10px">
-                                <div style="width:30px;height:30px;border-radius:9999px;background:var(--bg-2, #f1f5f9);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                                <div style="position:relative;width:30px;height:30px;border-radius:8px;background:var(--bg-2, #f5f5f2);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                                    <span>{{ $initials }}</span>
                                     @if($photoUrl)
-                                        <img src="{{ $photoUrl }}" alt="{{ $scan['student'] }}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
-                                    @else
-                                        <span>{{ $initials }}</span>
+                                        <img src="{{ $photoUrl }}" alt="{{ $scan['student'] }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                                     @endif
                                 </div>
                                 <span style="font-weight:600">{{ $scan['student'] }}</span>
@@ -754,18 +786,17 @@
     <div class="aws-scans-cards" style="display:none;flex-direction:column;gap:10px">
         @forelse($scans as $scan)
             @php
-                $photoPath = $scan['profile_photo_path'] ?? $scan['photo_path'] ?? null;
+                $photoPath = $scan['profile_photo_path'] ?? null;
                 $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                 $initials = strtoupper(substr($scan['student'] ?? 'ST', 0, 2));
             @endphp
             <div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
                     <div style="display:flex;align-items:center;gap:10px;min-width:0">
-                        <div style="width:32px;height:32px;border-radius:9999px;background:var(--bg-2, #f1f5f9);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                        <div style="position:relative;width:32px;height:32px;border-radius:8px;background:var(--bg-2, #f5f5f2);border:1px solid var(--line, #e2e8f0);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2, #475569);flex-shrink:0">
+                            <span>{{ $initials }}</span>
                             @if($photoUrl)
-                                <img src="{{ $photoUrl }}" alt="{{ $scan['student'] }}" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
-                            @else
-                                <span>{{ $initials }}</span>
+                                <img src="{{ $photoUrl }}" alt="{{ $scan['student'] }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
                             @endif
                         </div>
                         <div style="min-width:0">
@@ -777,10 +808,10 @@
                         <span class="ex-badge {{ $scan['decision'] }}" style="font-size:10px">{{ $scan['decision'] === 'APPROVED' ? 'Verified' : $scan['decision'] }}</span>
                         @if(!empty($scan['scan_classification']))
                             <span class="ex-badge" style="font-size:9.5px;font-weight:700;
-                                @if($scan['scan_classification'] === 'early_scan') background:#e0f2fe;color:#0369a1;
-                                @elseif($scan['scan_classification'] === 'regular_scan') background:#dcfce7;color:#15803d;
-                                @elseif($scan['scan_classification'] === 'late_scan') background:#fef3c7;color:#b45309;
-                                @else background:#f1f5f9;color:#475569; @endif">
+                                @if($scan['scan_classification'] === 'early_scan') background:rgba(51,71,95,.1);color:var(--navy);
+                                @elseif($scan['scan_classification'] === 'regular_scan') background:rgba(85,117,101,.14);color:var(--emerald);
+                                @elseif($scan['scan_classification'] === 'late_scan') background:rgba(166,118,59,.14);color:var(--amber);
+                                @else background:var(--bg-2);color:var(--ink-3); @endif">
                                 {{ ucwords(str_replace('_', ' ', $scan['scan_classification'])) }}
                             </span>
                         @endif
@@ -815,26 +846,28 @@
 </div>
 
 <script>
+let activeRosterStatus = 'all';
+
 function filterRoster(status, btn) {
+    activeRosterStatus = status;
     document.querySelectorAll('.aws-tab-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
+    applyRosterFilters();
+}
 
-    const rows = document.querySelectorAll('.roster-row');
-    rows.forEach(r => {
-        if (status === 'all' || r.getAttribute('data-status') === status) {
-            r.style.display = '';
-        } else {
-            r.style.display = 'none';
-        }
+function applyRosterFilters() {
+    const query = (document.getElementById('rosterSearch')?.value || '').trim().toLowerCase();
+
+    document.querySelectorAll('.roster-row').forEach(r => {
+        const statusOk = activeRosterStatus === 'all' || r.getAttribute('data-status') === activeRosterStatus;
+        const textOk = !query || r.textContent.toLowerCase().includes(query);
+        r.style.display = (statusOk && textOk) ? '' : 'none';
     });
 
-    const cards = document.querySelectorAll('.roster-card');
-    cards.forEach(c => {
-        if (status === 'all' || c.getAttribute('data-status') === status) {
-            c.style.display = '';
-        } else {
-            c.style.display = 'none';
-        }
+    document.querySelectorAll('.roster-card').forEach(c => {
+        const statusOk = activeRosterStatus === 'all' || c.getAttribute('data-status') === activeRosterStatus;
+        const textOk = !query || c.textContent.toLowerCase().includes(query);
+        c.style.display = (statusOk && textOk) ? '' : 'none';
     });
 }
 
@@ -903,7 +936,7 @@ function markSubmitted(matricNo, timetableId, sessionId) {
                 cardBtn.remove();
             }
         } else {
-            alert(data.message || 'Could not mark as submitted.');
+            showAwsToast(data.message || 'Could not mark as submitted.', true);
             if (btn) {
                 btn.disabled = false;
                 btn.textContent = 'Mark Submitted';
@@ -915,7 +948,7 @@ function markSubmitted(matricNo, timetableId, sessionId) {
         }
     })
     .catch(err => {
-        alert('Network error. Please try again.');
+        showAwsToast('Network error. Please try again.', true);
         if (btn) {
             btn.disabled = false;
             btn.textContent = 'Mark Submitted';
@@ -925,6 +958,17 @@ function markSubmitted(matricNo, timetableId, sessionId) {
             cardBtn.textContent = 'Mark Submitted';
         }
     });
+}
+
+function showAwsToast(message, isError) {
+    const el = document.getElementById('awsToast');
+    if (!el) return;
+    el.textContent = message;
+    el.style.borderColor = isError ? 'rgba(138,91,91,.35)' : 'rgba(85,117,101,.35)';
+    el.style.color = isError ? 'var(--red)' : 'var(--emerald)';
+    el.style.display = 'block';
+    clearTimeout(window._awsToastTimer);
+    window._awsToastTimer = setTimeout(() => { el.style.display = 'none'; }, 4000);
 }
 
 const startForm = document.getElementById('startSessionForm');
@@ -950,7 +994,7 @@ if (startForm) {
             if (data.success && data.redirect) {
                 window.location.href = data.redirect;
             } else if (data.message) {
-                alert(data.message);
+                showAwsToast(data.message, true);
                 if (startBtn) {
                     startBtn.disabled = false;
                     startBtn.textContent = 'Start Scanning Session';

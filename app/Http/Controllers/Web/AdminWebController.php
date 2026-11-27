@@ -713,7 +713,43 @@ class AdminWebController extends Controller
             ->groupBy('photo_status')
             ->pluck('total', 'photo_status');
 
-        return view('admin.photo-approvals.index', compact('students', 'counts', 'status', 'allowedStatuses', 'photoSchemaReady'));
+        $resubmissionCount = Schema::hasColumn('students', 'photo_submission_count')
+            ? (int) DB::table('students')->where('photo_status', 'pending_admin_approval')->where('photo_submission_count', '>', 1)->count()
+            : 0;
+        $pendingChangeRequestCount = Schema::hasTable('profile_photo_change_requests')
+            ? (int) DB::table('profile_photo_change_requests')->where('status', 'pending')->count()
+            : 0;
+
+        $reviewHistoryByMatric = [];
+        $pageMatrics = $students->pluck('matric_no')->filter()->values()->all();
+        if (! empty($pageMatrics) && Schema::hasTable('audit_log')) {
+            $historyRows = DB::table('audit_log')
+                ->where('target_type', 'student')
+                ->whereIn('target_id', $pageMatrics)
+                ->whereIn('action', [
+                    'student_profile.approved',
+                    'student_profile.rejected',
+                    'student_profile.flagged',
+                    'admin.profile_photo_change_approved',
+                    'admin.profile_photo_change_rejected',
+                ])
+                ->orderByDesc('timestamp')
+                ->get();
+            foreach ($historyRows as $hr) {
+                $reviewHistoryByMatric[$hr->target_id][] = $hr;
+            }
+        }
+
+        return view('admin.photo-approvals.index', compact(
+            'students',
+            'counts',
+            'status',
+            'allowedStatuses',
+            'photoSchemaReady',
+            'resubmissionCount',
+            'pendingChangeRequestCount',
+            'reviewHistoryByMatric'
+        ));
     }
 
     public function photoApprove(Request $request): RedirectResponse
@@ -785,12 +821,17 @@ class AdminWebController extends Controller
                 ->pluck('total', 'status');
         }
 
+        $pendingApprovalCount = Schema::hasTable('students') && Schema::hasColumn('students', 'photo_status')
+            ? (int) DB::table('students')->where('photo_status', 'pending_admin_approval')->count()
+            : 0;
+
         return view('admin.profile-photo-change-requests.index', [
-            'requests'        => $requests,
-            'counts'          => $counts,
-            'status'          => $status,
-            'allowedStatuses' => $allowedStatuses,
-            'ready'           => $ready,
+            'requests'             => $requests,
+            'counts'               => $counts,
+            'status'               => $status,
+            'allowedStatuses'      => $allowedStatuses,
+            'ready'                => $ready,
+            'pendingApprovalCount' => $pendingApprovalCount,
         ]);
     }
 
@@ -940,10 +981,91 @@ class AdminWebController extends Controller
             ->select('students.*', 'departments.dept_name', 'departments.faculty', 'exam_sessions.semester', 'exam_sessions.academic_year')
             ->first();
 
-        abort_unless($student, 404);
+        $official = Schema::hasTable('official_students')
+            ? DB::table('official_students')
+                ->where('matric_number', $matricNo)
+                ->orWhere(function ($q) use ($matricNo) {
+                    if (Schema::hasColumn('official_students', 'normalized_matric_number')) {
+                        $q->where('normalized_matric_number', $matricNo);
+                    }
+                })
+                ->first()
+            : null;
+
+        $hasAttendanceOrRoster = (Schema::hasTable('attendance_records') && DB::table('attendance_records')->where('matric_no', $matricNo)->exists())
+            || (Schema::hasTable('timetable_students') && DB::table('timetable_students')->where('matric_no', $matricNo)->exists());
+
+        if (! $student) {
+            abort_unless($official || $hasAttendanceOrRoster, 404);
+
+            $activeSess = DB::table('exam_sessions')->where('is_active', true)->first();
+            $deptRow = $official && !empty($official->department)
+                ? DB::table('departments')->whereRaw('LOWER(dept_name) = ?', [strtolower(trim($official->department))])->first()
+                : null;
+
+            $student = (object) [
+                'matric_no'          => $matricNo,
+                'full_name'          => $official->full_name ?? "Candidate {$matricNo}",
+                'department_id'      => $deptRow->dept_id ?? null,
+                'dept_name'          => $official->department ?? ($deptRow->dept_name ?? 'Unmapped / External Registry'),
+                'faculty'            => $official->faculty ?? ($deptRow->faculty ?? null),
+                'level'              => $official->level ?? null,
+                'session_id'         => $activeSess->session_id ?? 0,
+                'semester'           => $activeSess->semester ?? null,
+                'academic_year'      => $activeSess->academic_year ?? null,
+                'email'              => null,
+                'phone'              => null,
+                'photo_path'         => null,
+                'id_card_path'       => null,
+                'profile_photo_path' => null,
+                'photo_status'       => 'not_registered',
+                'account_status'     => 'registry_only',
+                'created_at'         => $official->created_at ?? null,
+                'has_portal_account' => false,
+            ];
+        } else {
+            $student->has_portal_account = true;
+        }
+
+        // Preserve return hierarchy context if navigated from Attendance or Scan Logs
+        $backContext = null;
+        $from = (string) $request->query('from', '');
+        if ($from === 'attendance') {
+            $attParams = array_filter([
+                'tab'          => $request->query('tab'),
+                'session_id'   => $request->query('session_id'),
+                'timetable_id' => $request->query('timetable_id'),
+                'department'   => $request->query('department'),
+                'level'        => $request->query('level'),
+                'status'       => $request->query('status'),
+                'q'            => $request->query('q'),
+            ], fn ($v) => $v !== null && $v !== '');
+            $backContext = [
+                'source'     => 'attendance',
+                'url'        => route('admin.attendance', $attParams),
+                'label'      => ($request->query('tab') === 'verification') ? 'Back to Verification Activity' : 'Back to Attendance',
+                'department' => $request->query('department') ?: ($student->dept_name ?? null),
+                'level'      => $request->query('level') ?: ($student->level ?? null),
+            ];
+        } elseif ($from === 'scan-logs') {
+            $slParams = array_filter([
+                'tab'        => 'verification',
+                'department' => $request->query('department'),
+                'level'      => $request->query('level'),
+                'decision'   => $request->query('decision'),
+                'q'          => $request->query('q'),
+            ], fn ($v) => $v !== null && $v !== '');
+            $backContext = [
+                'source'     => 'scan-logs',
+                'url'        => route('admin.attendance', $slParams),
+                'label'      => 'Back to Verification Activity',
+                'department' => $request->query('department') ?: ($student->dept_name ?? null),
+                'level'      => $request->query('level') ?: ($student->level ?? null),
+            ];
+        }
 
         $paymentQuery = DB::table('payment_records')->where('student_id', $matricNo);
-        if (Schema::hasColumn('payment_records', 'session_id')) {
+        if (Schema::hasColumn('payment_records', 'session_id') && !empty($student->session_id)) {
             $paymentQuery->where(function ($query) use ($student) {
                 $query->where('session_id', $student->session_id)
                     ->orWhereNull('session_id');
@@ -952,49 +1074,122 @@ class AdminWebController extends Controller
         $payment = $paymentQuery->orderByDesc('verified_at')->first();
         $tokens = DB::table('qr_tokens')
             ->where('student_id', $matricNo)
-            ->where('session_id', $student->session_id)
+            ->when(!empty($student->session_id), fn ($q) => $q->where('session_id', $student->session_id))
             ->orderByDesc('issued_at')
             ->get();
         $token = $tokens->first();
+
+        // Load assessments via explicit timetable_students roster AND session attendance_records, plus unconfirmed cohort timetables
+        $rosterMeta = Schema::hasTable('timetable_students')
+            ? DB::table('timetable_students')
+                ->where('matric_no', $matricNo)
+                ->get()
+                ->keyBy('timetable_id')
+            : collect();
+
+        $attendanceByTimetable = Schema::hasTable('attendance_records')
+            ? DB::table('attendance_records')
+                ->leftJoin('examiners as entry_ex', 'attendance_records.entry_examiner_id', '=', 'entry_ex.examiner_id')
+                ->leftJoin('examiners as exit_ex', 'attendance_records.exit_examiner_id', '=', 'exit_ex.examiner_id')
+                ->where('attendance_records.matric_no', $matricNo)
+                ->when(!empty($student->session_id), fn ($q) => $q->where('attendance_records.session_id', $student->session_id))
+                ->select(
+                    'attendance_records.*',
+                    'entry_ex.full_name as entry_examiner_name',
+                    'exit_ex.full_name as exit_examiner_name'
+                )
+                ->orderByDesc('attendance_records.checked_in_at')
+                ->get()
+                ->keyBy('timetable_id')
+            : collect();
+
+        $explicitIds = $rosterMeta->keys()->merge($attendanceByTimetable->keys())->filter()->unique()->values()->all();
+        $hasRegCol = Schema::hasColumn('timetables', 'register_status');
+
         $timetableEntries = DB::table('timetables')
-            ->where('department_id', $student->department_id)
-            ->where('level', (string) ($student->level ?? ''))
-            ->where('exam_session_id', $student->session_id)
+            ->when(!empty($student->session_id), fn ($q) => $q->where('exam_session_id', $student->session_id))
+            ->where(function ($q) use ($explicitIds, $student, $hasRegCol) {
+                if (!empty($explicitIds)) {
+                    $q->whereIn('id', $explicitIds);
+                }
+                if (!empty($student->department_id) && !empty($student->level)) {
+                    $q->orWhere(function ($cohortQ) use ($student, $hasRegCol) {
+                        $cohortQ->where('department_id', $student->department_id)
+                            ->where('level', (string) $student->level);
+                        if ($hasRegCol) {
+                            $cohortQ->where(function ($sub) {
+                                $sub->where('register_status', '!=', 'confirmed')->orWhereNull('register_status');
+                            });
+                        }
+                    });
+                } elseif (empty($explicitIds)) {
+                    $q->whereRaw('1 = 0');
+                }
+            })
             ->orderBy('exam_date')
             ->orderBy('start_time')
             ->get();
+
         $supportsTimetableBinding = Schema::hasColumn('qr_tokens', 'timetable_id');
         $tokensByTimetable = $supportsTimetableBinding ? $tokens
             ->filter(fn ($row) => data_get($row, 'timetable_id') !== null)
             ->groupBy(fn ($row) => (int) $row->timetable_id)
             ->map(fn ($group) => $group->first()) : collect();
-        $latestScansByToken = $tokens->isEmpty()
+        $allScansByToken = $tokens->isEmpty()
             ? collect()
             : DB::table('verification_logs')
-                ->whereIn('token_id', $tokens->pluck('token_id'))
-                ->orderByDesc('timestamp')
+                ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
+                ->whereIn('verification_logs.token_id', $tokens->pluck('token_id'))
+                ->select('verification_logs.*', 'examiners.full_name as examiner_name', 'examiners.username as examiner_username')
+                ->orderByDesc('verification_logs.timestamp')
                 ->get()
-                ->groupBy('token_id')
-                ->map(fn ($group) => $group->first());
-        $courseAccess = $timetableEntries->map(function ($exam) use ($tokensByTimetable, $latestScansByToken) {
+                ->groupBy('token_id');
+        $latestScansByToken = $allScansByToken->map(fn ($group) => $group->first());
+
+        $courseAccess = $timetableEntries->map(function ($exam) use ($tokensByTimetable, $latestScansByToken, $allScansByToken, $rosterMeta, $attendanceByTimetable) {
             $exam->qr_token = $tokensByTimetable->get((int) $exam->id);
-            $latestScan = $exam->qr_token
-                ? $latestScansByToken->get($exam->qr_token->token_id)
-                : null;
+            $latestScan = $exam->qr_token ? $latestScansByToken->get($exam->qr_token->token_id) : null;
+            $exam->course_scans = $exam->qr_token ? ($allScansByToken->get($exam->qr_token->token_id) ?? collect()) : collect();
+            $att = $attendanceByTimetable->get((int) $exam->id);
+            $rMeta = $rosterMeta->get((int) $exam->id);
+
             $exam->qr_status = match (strtoupper((string) ($exam->qr_token->status ?? ''))) {
-                'UNUSED' => 'Generated / Unused',
-                'USED' => 'Used',
+                'UNUSED'  => 'Generated / Unused',
+                'USED'    => 'Used',
                 'REVOKED' => 'Unavailable',
-                default => 'Not Generated',
+                default   => 'Not Generated',
             };
             $exam->scan_status = $latestScan
                 ? ($latestScan->decision === 'DUPLICATE' ? 'Repeated' : ucfirst(strtolower($latestScan->decision)))
                 : 'Not scanned';
             $exam->last_scan_at = $latestScan?->timestamp;
+            $exam->candidate_type = $rMeta->candidate_type ?? ($att ? 'walk_in' : 'cohort_draft');
+            $exam->attendance_status = $att->status ?? 'not_checked_in';
+            $exam->attendance_label = match($exam->attendance_status) {
+                'submitted'  => 'Submitted',
+                'checked_in' => 'Checked In',
+                'flagged'    => 'Flagged',
+                default      => 'Not Attended',
+            };
+            $exam->checked_in_at       = $att->checked_in_at ?? null;
+            $exam->submitted_at        = $att->submitted_at ?? null;
+            $exam->checkin_method      = $att->checkin_method ?? null;
+            $exam->assisted_reason     = $att->assisted_reason ?? null;
+            $exam->assisted_notes      = $att->assisted_notes ?? null;
+            $exam->entry_examiner_name = $att->entry_examiner_name ?? null;
+            $exam->exit_examiner_name  = $att->exit_examiner_name ?? null;
 
             return $exam;
         });
         $timetableCount = $courseAccess->count();
+
+        $attendanceSummary = [
+            'assigned'   => $timetableCount,
+            'attended'   => $courseAccess->filter(fn ($e) => $e->attendance_status !== 'not_checked_in')->count(),
+            'submitted'  => $courseAccess->filter(fn ($e) => $e->attendance_status === 'submitted')->count(),
+            'writing'    => $courseAccess->filter(fn ($e) => $e->attendance_status === 'checked_in')->count(),
+            'flagged'    => $courseAccess->filter(fn ($e) => $e->attendance_status === 'flagged')->count(),
+        ];
 
         $scanBase = DB::table('verification_logs')
             ->join('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
@@ -1003,12 +1198,8 @@ class AdminWebController extends Controller
         if ($supportsTimetableBinding) {
             $scanBase->leftJoin('timetables', 'qr_tokens.timetable_id', '=', 'timetables.id');
         }
-        $scanCourseCode = $supportsTimetableBinding
-            ? 'timetables.course_code'
-            : DB::raw('NULL as course_code');
-        $scanCourseTitle = $supportsTimetableBinding
-            ? 'timetables.course_title'
-            : DB::raw('NULL as course_title');
+        $scanCourseCode = $supportsTimetableBinding ? 'timetables.course_code' : DB::raw('NULL as course_code');
+        $scanCourseTitle = $supportsTimetableBinding ? 'timetables.course_title' : DB::raw('NULL as course_title');
 
         $scanCounts = (clone $scanBase)
             ->select('verification_logs.decision', DB::raw('COUNT(*) as total'))
@@ -1016,45 +1207,89 @@ class AdminWebController extends Controller
             ->pluck('total', 'decision');
 
         $latestScan = (clone $scanBase)
-            ->select(
-                'verification_logs.*',
-                'examiners.full_name as examiner_name',
-                $scanCourseCode,
-                $scanCourseTitle
-            )
+            ->select('verification_logs.*', 'examiners.full_name as examiner_name', $scanCourseCode, $scanCourseTitle)
             ->orderByDesc('verification_logs.timestamp')
             ->first();
 
         $scanHistory = (clone $scanBase)
-            ->select(
-                'verification_logs.*',
-                'examiners.full_name as examiner_name',
-                $scanCourseCode,
-                $scanCourseTitle
-            )
+            ->select('verification_logs.*', 'examiners.full_name as examiner_name', $scanCourseCode, $scanCourseTitle)
             ->orderByDesc('verification_logs.timestamp')
             ->limit(20)
             ->get();
 
+        $attendanceTimeline = Schema::hasTable('attendance_records')
+            ? DB::table('attendance_records')
+                ->leftJoin('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
+                ->leftJoin('examiners as entry_ex', 'attendance_records.entry_examiner_id', '=', 'entry_ex.examiner_id')
+                ->leftJoin('examiners as exit_ex', 'attendance_records.exit_examiner_id', '=', 'exit_ex.examiner_id')
+                ->where('attendance_records.matric_no', $matricNo)
+                ->when(!empty($student->session_id), fn ($q) => $q->where('attendance_records.session_id', $student->session_id))
+                ->select(
+                    'attendance_records.status',
+                    'attendance_records.checked_in_at',
+                    'attendance_records.submitted_at',
+                    'attendance_records.checkin_method',
+                    'attendance_records.assisted_reason',
+                    'attendance_records.assisted_notes',
+                    'timetables.course_code',
+                    'entry_ex.full_name as entry_examiner_name',
+                    'exit_ex.full_name as exit_examiner_name'
+                )
+                ->get()
+                ->flatMap(function ($att) {
+                    $items = [];
+                    if ($att->checked_in_at) {
+                        $isAssisted = ($att->checkin_method ?? 'qr_scan') === 'assisted';
+                        $method = $isAssisted
+                            ? 'Assisted check-in' . ($att->assisted_reason ? ' (' . $att->assisted_reason . ')' : '')
+                            : 'QR pass check-in';
+                        $items[] = [
+                            'kind'  => $att->status === 'flagged' ? 'flag' : ($isAssisted ? 'assisted' : 'checkin'),
+                            'label' => ($att->course_code ? $att->course_code . ' · ' : '') . 'Hall check-in',
+                            'time'  => $att->checked_in_at,
+                            'meta'  => $method . ($att->entry_examiner_name ? ' · By ' . $att->entry_examiner_name : ''),
+                            'url'   => null,
+                        ];
+                    }
+                    if ($att->submitted_at) {
+                        $items[] = [
+                            'kind'  => 'submitted',
+                            'label' => ($att->course_code ? $att->course_code . ' · ' : '') . 'Script submitted',
+                            'time'  => $att->submitted_at,
+                            'meta'  => 'Paper submission confirmed' . ($att->exit_examiner_name ? ' · By ' . $att->exit_examiner_name : ''),
+                            'url'   => null,
+                        ];
+                    }
+                    return $items;
+                })
+            : collect();
+
         $timeline = collect([
-            $payment ? ['label' => 'Payment verified', 'time' => $payment->verified_at, 'meta' => 'Verified payment'] : null,
-            $token ? ['label' => 'Exam pass issued', 'time' => $token->issued_at, 'meta' => match(strtoupper((string) $token->status)) { 'UNUSED' => 'Ready', 'USED' => 'Already scanned', 'REVOKED' => 'Unavailable', default => 'Recorded' }] : null,
-            $timetableCount > 0 ? ['label' => 'Timetable assigned', 'time' => $student->created_at, 'meta' => $timetableCount . ' timetable entries'] : null,
-        ])->filter()->merge($scanHistory->take(8)->map(fn ($log) => [
-            'label' => $log->decision . ' scan',
-            'time' => $log->timestamp,
-            'meta' => $log->examiner_name ?: ('Examiner #' . $log->examiner_id),
-        ]))->sortByDesc('time')->values();
+            $payment ? ['kind' => 'payment', 'label' => 'Payment verified', 'time' => $payment->verified_at, 'meta' => 'Session fee cleared', 'url' => null] : null,
+            $token ? ['kind' => 'pass', 'label' => 'Exam pass issued', 'time' => $token->issued_at, 'meta' => match(strtoupper((string) $token->status)) { 'UNUSED' => 'Ready', 'USED' => 'Already scanned', 'REVOKED' => 'Unavailable', default => 'Recorded' }, 'url' => null] : null,
+        ])->filter()
+            ->merge($attendanceTimeline)
+            ->merge($scanHistory->take(12)->map(fn ($log) => [
+                'kind'  => $log->decision === 'APPROVED' ? 'scan_ok' : ($log->decision === 'DUPLICATE' ? 'scan_warn' : 'scan_bad'),
+                'label' => ($log->course_code ? $log->course_code . ' · ' : '') . ($log->decision === 'DUPLICATE' ? 'Repeated scan attempt' : ($log->decision === 'APPROVED' ? 'QR verification approved' : 'QR verification rejected')),
+                'time'  => $log->timestamp,
+                'meta'  => 'By ' . ($log->examiner_name ?: ('Examiner #' . $log->examiner_id))
+                    . (!empty($log->scan_classification) ? ' · ' . ucwords(str_replace('_', ' ', $log->scan_classification)) : '')
+                    . (!empty($log->rejection_reason) ? ' · Reason: ' . str_replace('_', ' ', $log->rejection_reason) : ''),
+                'url'   => route('admin.scan-logs.show', $log->log_id),
+            ]))->sortByDesc('time')->values();
 
         $notes = $this->adminNotes('student', $matricNo);
         $studentWarning = app(RiskIntelligenceService::class)->getStudentWarning($matricNo);
 
         return view('admin.students.show', compact(
             'student',
+            'backContext',
             'payment',
             'token',
             'tokens',
             'courseAccess',
+            'attendanceSummary',
             'timetableCount',
             'scanHistory',
             'scanCounts',
@@ -1361,6 +1596,418 @@ class AdminWebController extends Controller
         return $this->paymentShow($request, (string) $payment->rrr_number);
     }
 
+    public function examinationShow(Request $request, int $examination)
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Schema::hasTable('examinations')) {
+            abort(404);
+        }
+
+        $exam = DB::table('examinations')
+            ->leftJoin('exam_sessions', 'examinations.exam_session_id', '=', 'exam_sessions.session_id')
+            ->leftJoin('departments', 'examinations.default_department_id', '=', 'departments.dept_id')
+            ->leftJoin('examiners', 'examinations.default_examiner_id', '=', 'examiners.examiner_id')
+            ->where('examinations.id', $examination)
+            ->select(
+                'examinations.*',
+                'exam_sessions.semester',
+                'exam_sessions.academic_year',
+                'departments.dept_name as default_dept_name',
+                'examiners.full_name as default_examiner_name'
+            )
+            ->first();
+
+        abort_unless($exam, 404);
+
+        $hasExaminerId = Schema::hasColumn('timetables', 'examiner_id');
+        $courses = DB::table('timetables')
+            ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
+            ->when($hasExaminerId, fn ($q) => $q->leftJoin('examiners', 'timetables.examiner_id', '=', 'examiners.examiner_id'))
+            ->where('timetables.examination_id', $examination)
+            ->select(
+                'timetables.*',
+                'departments.dept_name',
+                ...($hasExaminerId ? ['examiners.full_name as examiner_name'] : [])
+            )
+            ->orderBy('timetables.exam_date')
+            ->orderBy('timetables.start_time')
+            ->orderBy('timetables.course_code')
+            ->get();
+
+        $courseIds = $courses->pluck('id')->all();
+        $rosterCounts = ! empty($courseIds) && Schema::hasTable('timetable_students')
+            ? DB::table('timetable_students')->whereIn('timetable_id', $courseIds)
+                ->select('timetable_id', DB::raw('COUNT(*) as cnt'))
+                ->groupBy('timetable_id')->pluck('cnt', 'timetable_id')
+            : collect();
+
+        $uniqueCandidates = ! empty($courseIds) && Schema::hasTable('timetable_students')
+            ? DB::table('timetable_students')->whereIn('timetable_id', $courseIds)->distinct()->count('matric_no')
+            : 0;
+
+        $attByCourse = [];
+        $uniquePresent = 0;
+        if (! empty($courseIds) && Schema::hasTable('attendance_records')) {
+            $attRows = DB::table('attendance_records')
+                ->whereIn('timetable_id', $courseIds)
+                ->select('timetable_id', 'status', DB::raw('COUNT(*) as cnt'))
+                ->groupBy('timetable_id', 'status')
+                ->get();
+            foreach ($attRows as $r) {
+                $attByCourse[(int) $r->timetable_id][$r->status] = (int) $r->cnt;
+            }
+            $uniquePresent = DB::table('attendance_records')
+                ->whereIn('timetable_id', $courseIds)
+                ->whereIn('status', ['checked_in', 'submitted', 'flagged'])
+                ->distinct()
+                ->count('matric_no');
+        }
+
+        $totalCourseRegistrations = 0;
+        $totalCourseAttendances = 0;
+        $totalSubmitted = 0;
+        $confirmedCount = 0;
+
+        foreach ($courses as $course) {
+            $cid = (int) $course->id;
+            $course->eligible_count = (int) ($rosterCounts[$cid] ?? 0);
+            $cIn = (int) ($attByCourse[$cid]['checked_in'] ?? 0);
+            $sub = (int) ($attByCourse[$cid]['submitted'] ?? 0);
+            $flg = (int) ($attByCourse[$cid]['flagged'] ?? 0);
+            $course->present_count = $cIn + $sub + $flg;
+            $course->submitted_count = $sub;
+            $totalCourseRegistrations += $course->eligible_count;
+            $totalCourseAttendances += $course->present_count;
+            $totalSubmitted += $sub;
+            if (($course->register_status ?? 'incomplete') === 'confirmed') {
+                $confirmedCount++;
+            }
+        }
+
+        $summary = [
+            'courses_count'              => $courses->count(),
+            'confirmed_courses'          => $confirmedCount,
+            'total_course_registrations' => $totalCourseRegistrations,
+            'unique_candidates'          => $uniqueCandidates,
+            'total_course_attendances'   => $totalCourseAttendances,
+            'unique_present'             => $uniquePresent,
+            'total_submitted'            => $totalSubmitted,
+        ];
+
+        $sessions    = DB::table('exam_sessions')->orderByDesc('session_id')->get();
+        $departments = DB::table('departments')->orderBy('dept_name')->get();
+        $examiners   = DB::table('examiners')->where('is_active', true)->orderBy('full_name')->get(['examiner_id', 'full_name', 'username']);
+
+        return view('admin.examinations.show', compact(
+            'exam',
+            'courses',
+            'summary',
+            'sessions',
+            'departments',
+            'examiners',
+            'hasExaminerId'
+        ));
+    }
+
+    public function examinationStore(Request $request): RedirectResponse
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Schema::hasTable('examinations')) {
+            return back()->withErrors(['title' => 'Examinations table is not migrated yet.']);
+        }
+
+        $hasExaminerCol = Schema::hasColumn('timetables', 'examiner_id');
+        $validated = $request->validate([
+            'exam_session_id'       => 'required|integer|exists:exam_sessions,session_id',
+            'reference_code'        => 'required|string|max:40',
+            'title'                 => 'required|string|max:255',
+            'description'           => 'nullable|string|max:1000',
+            'assessment_type'       => ['nullable', Rule::in(['exam', 'test', 'makeup'])],
+            'default_department_id' => 'nullable|integer|exists:departments,dept_id',
+            'default_level'         => 'nullable|string|in:100,200,300,400,500',
+            'default_exam_date'     => 'nullable|date',
+            'default_start_time'    => 'nullable',
+            'default_end_time'      => 'nullable|required_with:default_start_time',
+            'default_venue'         => 'nullable|string|max:255',
+            'default_examiner_id'   => 'nullable|integer|exists:examiners,examiner_id',
+            'courses'               => 'nullable|array',
+            'courses.*.course_code' => 'nullable|string|max:20',
+            'courses.*.course_title'=> 'nullable|string|max:255',
+            'courses.*.department_id'=> 'nullable|integer|exists:departments,dept_id',
+            'courses.*.level'       => 'nullable|string|in:100,200,300,400,500',
+            'courses.*.exam_date'   => 'nullable|date',
+            'courses.*.start_time'  => 'nullable',
+            'courses.*.end_time'    => 'nullable',
+            'courses.*.venue'       => 'nullable|string|max:255',
+            'courses.*.examiner_id' => 'nullable|integer|exists:examiners,examiner_id',
+            'courses.*.enrollment_mode' => ['nullable', Rule::in(['all', 'manual'])],
+            'courses.*.confirm_register' => 'nullable|boolean',
+        ]);
+
+        $refCode = strtoupper(trim($validated['reference_code']));
+        $exists = DB::table('examinations')
+            ->where('exam_session_id', $validated['exam_session_id'])
+            ->whereRaw('LOWER(reference_code) = ?', [strtolower($refCode)])
+            ->exists();
+
+        if ($exists) {
+            return back()->withInput()->withErrors([
+                'reference_code' => "An examination arrangement with reference code '{$refCode}' already exists in this academic session.",
+            ]);
+        }
+
+        if (! empty($validated['default_start_time']) && ! empty($validated['default_end_time']) && $validated['default_end_time'] <= $validated['default_start_time']) {
+            return back()->withInput()->withErrors([
+                'default_end_time' => 'Default end time must be after default start time.',
+            ]);
+        }
+
+        $submittedCourses = collect($request->input('courses', []))
+            ->filter(fn ($c) => is_array($c) && trim((string) ($c['course_code'] ?? '')) !== '')
+            ->values();
+
+        $resolvedCourses = [];
+        $seenCourseKeys = [];
+        foreach ($submittedCourses as $idx => $c) {
+            $code = strtoupper(trim((string) $c['course_code']));
+            $deptId = ! empty($c['department_id']) ? (int) $c['department_id'] : (! empty($validated['default_department_id']) ? (int) $validated['default_department_id'] : null);
+            $level = ! empty($c['level']) ? (string) $c['level'] : ($validated['default_level'] ?? null);
+            $date = ! empty($c['exam_date']) ? (string) $c['exam_date'] : ($validated['default_exam_date'] ?? null);
+            $start = ! empty($c['start_time']) ? (string) $c['start_time'] : ($validated['default_start_time'] ?? null);
+            $end = ! empty($c['end_time']) ? (string) $c['end_time'] : ($validated['default_end_time'] ?? null);
+            $venue = trim((string) ($c['venue'] ?? $validated['default_venue'] ?? ''));
+            $examinerId = ! empty($c['examiner_id']) ? (int) $c['examiner_id'] : (! empty($validated['default_examiner_id']) ? (int) $validated['default_examiner_id'] : null);
+
+            if (! $deptId || ! $level || ! $date || ! $start || ! $end || $venue === '' || ($hasExaminerCol && ! $examinerId)) {
+                return back()->withInput()->withErrors([
+                    "courses.{$idx}.course_code" => "Course {$code}: department, level, date, start/end time, venue" . ($hasExaminerCol ? ', and examiner' : '') . ' are required (either per course or via parent defaults).',
+                ]);
+            }
+            if ($end <= $start) {
+                return back()->withInput()->withErrors([
+                    "courses.{$idx}.end_time" => "Course {$code}: end time must be after start time.",
+                ]);
+            }
+
+            $dedupeKey = implode('|', [$deptId, $level, $code, $date, $start, $venue]);
+            if (isset($seenCourseKeys[$dedupeKey])) {
+                return back()->withInput()->withErrors([
+                    "courses.{$idx}.course_code" => "Course {$code} is duplicated with the same department, level, schedule, and venue.",
+                ]);
+            }
+            $seenCourseKeys[$dedupeKey] = true;
+
+            $resolvedCourses[] = [
+                'course_code'      => $code,
+                'course_title'     => isset($c['course_title']) ? trim((string) $c['course_title']) : null,
+                'department_id'    => $deptId,
+                'level'            => $level,
+                'exam_date'        => $date,
+                'start_time'       => $start,
+                'end_time'         => $end,
+                'venue'            => $venue,
+                'examiner_id'      => $examinerId,
+                'enrollment_mode'  => $c['enrollment_mode'] ?? 'manual',
+                'confirm_register' => ! empty($c['confirm_register']),
+            ];
+        }
+
+        $adminName = (string) $request->session()->get('examiner_name', 'Admin');
+        $assessType = $validated['assessment_type'] ?? 'exam';
+        $timetableKey = $this->timetableKey();
+
+        try {
+            $examId = DB::transaction(function () use ($validated, $refCode, $assessType, $adminName, $resolvedCourses, $hasExaminerCol, $timetableKey, $request) {
+                $id = DB::table('examinations')->insertGetId([
+                    'exam_session_id'       => $validated['exam_session_id'],
+                    'reference_code'        => $refCode,
+                    'title'                 => trim($validated['title']),
+                    'description'           => $validated['description'] ?? null,
+                    'assessment_type'       => $assessType,
+                    'default_department_id' => $validated['default_department_id'] ?? null,
+                    'default_level'         => $validated['default_level'] ?? null,
+                    'default_exam_date'     => $validated['default_exam_date'] ?? null,
+                    'default_start_time'    => $validated['default_start_time'] ?? null,
+                    'default_end_time'      => $validated['default_end_time'] ?? null,
+                    'default_venue'         => $validated['default_venue'] ?? null,
+                    'default_examiner_id'   => $validated['default_examiner_id'] ?? null,
+                    'status'                => 'scheduled',
+                    'created_by'            => $adminName,
+                    'created_at'            => now(),
+                    'updated_at'            => now(),
+                ]);
+
+                foreach ($resolvedCourses as $c) {
+                    $row = [
+                        'exam_session_id' => $validated['exam_session_id'],
+                        'examination_id'  => $id,
+                        'department_id'   => $c['department_id'],
+                        'level'           => $c['level'],
+                        'course_code'     => $c['course_code'],
+                        'course_title'    => $c['course_title'],
+                        'exam_date'       => $c['exam_date'],
+                        'start_time'      => $c['start_time'],
+                        'end_time'        => $c['end_time'],
+                        'venue'           => $c['venue'],
+                        'assessment_type' => $assessType,
+                        'status'          => 'scheduled',
+                        'created_at'      => now(),
+                        'updated_at'      => now(),
+                    ];
+                    if ($hasExaminerCol && $c['examiner_id']) {
+                        $row['examiner_id'] = $c['examiner_id'];
+                    }
+
+                    $ttId = DB::table('timetables')->insertGetId($row, $timetableKey);
+
+                    if ($c['enrollment_mode'] === 'all' && Schema::hasTable('timetable_students')) {
+                        $matrics = $this->resolveCohortMatrics($c['department_id'], $c['level']);
+                        $rosterRows = $matrics->map(fn ($m) => [
+                            'timetable_id'   => $ttId,
+                            'matric_no'      => strtoupper(trim((string) $m)),
+                            'candidate_type' => 'regular',
+                            'enrolled_by'    => $adminName,
+                            'created_at'     => now(),
+                        ])->filter(fn ($r) => $r['matric_no'] !== '')->all();
+
+                        if ($rosterRows) {
+                            DB::table('timetable_students')->insertOrIgnore($rosterRows);
+                            if ($c['confirm_register'] && Schema::hasColumn('timetables', 'register_status')) {
+                                DB::table('timetables')->where($timetableKey, $ttId)->update([
+                                    'register_status'     => 'confirmed',
+                                    'roster_confirmed_at' => now(),
+                                    'roster_confirmed_by' => $adminName,
+                                    'updated_at'          => now(),
+                                ]);
+                            }
+                        }
+                    }
+                }
+
+                $this->audit('examination.created', [
+                    'examination_id' => $id,
+                    'reference_code' => $refCode,
+                    'courses_count'  => count($resolvedCourses),
+                ], $request);
+
+                return $id;
+            });
+        } catch (UniqueConstraintViolationException) {
+            return back()->withInput()->withErrors([
+                'reference_code' => 'One of the submitted courses conflicts with an existing timetable entry.',
+            ]);
+        }
+
+        $courseCount = count($resolvedCourses);
+        $msg = $courseCount > 0
+            ? "Examination '{$validated['title']}' ({$refCode}) created with {$courseCount} course assessment" . ($courseCount === 1 ? '' : 's') . '.'
+            : "Examination '{$validated['title']}' ({$refCode}) created. Add course assessments below.";
+
+        return redirect()->route('admin.examinations.show', $examId)->with('status', $msg);
+    }
+
+    public function examinationUpdate(Request $request, int $examination): RedirectResponse
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Schema::hasTable('examinations')) {
+            abort(404);
+        }
+
+        $existing = DB::table('examinations')->where('id', $examination)->first();
+        abort_unless($existing, 404);
+
+        $validated = $request->validate([
+            'reference_code'        => 'required|string|max:40',
+            'title'                 => 'required|string|max:255',
+            'description'           => 'nullable|string|max:1000',
+            'status'                => 'required|string|in:scheduled,active,completed,cancelled',
+            'default_department_id' => 'nullable|integer|exists:departments,dept_id',
+            'default_level'         => 'nullable|string|in:100,200,300,400,500',
+            'default_exam_date'     => 'nullable|date',
+            'default_start_time'    => 'nullable',
+            'default_end_time'      => 'nullable|required_with:default_start_time',
+            'default_venue'         => 'nullable|string|max:255',
+            'default_examiner_id'   => 'nullable|integer|exists:examiners,examiner_id',
+        ]);
+
+        $refCode = strtoupper(trim($validated['reference_code']));
+        $conflict = DB::table('examinations')
+            ->where('exam_session_id', $existing->exam_session_id)
+            ->whereRaw('LOWER(reference_code) = ?', [strtolower($refCode)])
+            ->where('id', '!=', $examination)
+            ->exists();
+
+        if ($conflict) {
+            return back()->withInput()->withErrors([
+                'reference_code' => "Another examination in this session already uses reference code '{$refCode}'.",
+            ]);
+        }
+
+        if (! empty($validated['default_start_time']) && ! empty($validated['default_end_time']) && $validated['default_end_time'] <= $validated['default_start_time']) {
+            return back()->withInput()->withErrors([
+                'default_end_time' => 'Default end time must be after default start time.',
+            ]);
+        }
+
+        DB::table('examinations')->where('id', $examination)->update([
+            'reference_code'        => $refCode,
+            'title'                 => trim($validated['title']),
+            'description'           => $validated['description'] ?? null,
+            'status'                => $validated['status'],
+            'default_department_id' => $validated['default_department_id'] ?? null,
+            'default_level'         => $validated['default_level'] ?? null,
+            'default_exam_date'     => $validated['default_exam_date'] ?? null,
+            'default_start_time'    => $validated['default_start_time'] ?? null,
+            'default_end_time'      => $validated['default_end_time'] ?? null,
+            'default_venue'         => $validated['default_venue'] ?? null,
+            'default_examiner_id'   => $validated['default_examiner_id'] ?? null,
+            'updated_at'            => now(),
+        ]);
+
+        $this->audit('examination.updated', ['examination_id' => $examination, 'reference_code' => $refCode], $request);
+
+        return redirect()->route('admin.examinations.show', $examination)
+            ->with('status', 'Examination arrangement and defaults updated. Existing course schedules remain independent.');
+    }
+
+    public function examinationDestroy(Request $request, int $examination): RedirectResponse
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Schema::hasTable('examinations')) {
+            abort(404);
+        }
+
+        $record = DB::table('examinations')->where('id', $examination)->first();
+        abort_unless($record, 404);
+
+        DB::transaction(function () use ($examination, $record, $request) {
+            if (Schema::hasColumn('timetables', 'examination_id')) {
+                DB::table('timetables')->where('examination_id', $examination)->update([
+                    'examination_id' => null,
+                    'updated_at'     => now(),
+                ]);
+            }
+            DB::table('examinations')->where('id', $examination)->delete();
+            $this->audit('examination.deleted', ['examination_id' => $examination, 'reference_code' => $record->reference_code], $request);
+        });
+
+        $typeParam = match ($record->assessment_type ?? 'exam') { 'makeup' => 'makeup', 'test' => 'test', default => 'exam' };
+        return redirect()->route('admin.timetable', ['type' => $typeParam])
+            ->with('status', "Examination grouping '{$record->title}' removed. Associated course assessments were preserved cleanly.");
+    }
+
     public function timetable(Request $request)
     {
         if ($response = $this->guardAdmin($request)) {
@@ -1370,18 +2017,27 @@ class AdminWebController extends Controller
         $allowedTypes = ['exam', 'test', 'makeup'];
         $typeFilter   = in_array($request->input('type'), $allowedTypes, true) ? $request->input('type') : '';
 
-        $hasExaminerId = Schema::hasColumn('timetables', 'examiner_id');
+        $hasExaminerId   = Schema::hasColumn('timetables', 'examiner_id');
+        $hasExaminations = Schema::hasTable('examinations') && Schema::hasColumn('timetables', 'examination_id');
 
         $entries = DB::table('timetables')
             ->leftJoin('exam_sessions', 'timetables.exam_session_id', '=', 'exam_sessions.session_id')
             ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
             ->when($hasExaminerId, fn ($q) => $q->leftJoin('examiners', 'timetables.examiner_id', '=', 'examiners.examiner_id'))
-            ->select('timetables.*', 'exam_sessions.semester', 'exam_sessions.academic_year', 'departments.dept_name',
-                     ...$hasExaminerId ? ['examiners.full_name as examiner_name'] : [])
+            ->when($hasExaminations, fn ($q) => $q->leftJoin('examinations', 'timetables.examination_id', '=', 'examinations.id'))
+            ->select(
+                'timetables.*',
+                'exam_sessions.semester',
+                'exam_sessions.academic_year',
+                'departments.dept_name',
+                ...($hasExaminerId ? ['examiners.full_name as examiner_name'] : []),
+                ...($hasExaminations ? ['examinations.title as examination_title', 'examinations.reference_code as examination_reference'] : [])
+            )
             ->when($request->filled('session_id'), fn ($query) => $query->where('timetables.exam_session_id', $request->integer('session_id')))
             ->when($request->filled('department_id'), fn ($query) => $query->where('timetables.department_id', $request->integer('department_id')))
             ->when($request->filled('level'), fn ($query) => $query->where('timetables.level', $request->input('level')))
             ->when($request->filled('date'), fn ($query) => $query->whereDate('timetables.exam_date', $request->input('date')))
+            ->when($hasExaminations && $request->filled('examination_id'), fn ($query) => $query->where('timetables.examination_id', $request->integer('examination_id')))
             ->when($typeFilter !== '' && Schema::hasColumn('timetables', 'assessment_type'), fn ($query) => $query->where('timetables.assessment_type', $typeFilter))
             ->orderBy('exam_date')
             ->orderBy('start_time')
@@ -1393,7 +2049,19 @@ class AdminWebController extends Controller
         $examiners = DB::table('examiners')->where('is_active', true)->orderBy('full_name')->get(['examiner_id', 'full_name', 'username']);
         $timetableKey = $this->timetableKey();
         $editEntry = $request->filled('edit')
-            ? DB::table('timetables')->where($timetableKey, $request->integer('edit'))->first()
+            ? DB::table('timetables')
+                ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
+                ->leftJoin('exam_sessions', 'timetables.exam_session_id', '=', 'exam_sessions.session_id')
+                ->when($hasExaminations, fn ($q) => $q->leftJoin('examinations', 'timetables.examination_id', '=', 'examinations.id'))
+                ->where('timetables.' . $timetableKey, $request->integer('edit'))
+                ->select(
+                    'timetables.*',
+                    'departments.dept_name',
+                    'exam_sessions.semester',
+                    'exam_sessions.academic_year',
+                    ...($hasExaminations ? ['examinations.title as examination_title', 'examinations.reference_code as examination_reference'] : [])
+                )
+                ->first()
             : null;
         $defaultExamPaymentRequired = $this->settingBoolean('default_exam_payment_required', true);
 
@@ -1435,41 +2103,68 @@ class AdminWebController extends Controller
             $rosterCount = $roster->count();
         }
 
+        $hasAssessmentType = Schema::hasColumn('timetables', 'assessment_type');
+        $hasRegisterStatus = Schema::hasColumn('timetables', 'register_status');
+        $hasTimetableStudents = Schema::hasTable('timetable_students');
+        $hasAttendanceRecords = Schema::hasTable('attendance_records');
+
+        // end_time is a SQL TIME column; comparing to '' triggers SQLSTATE[22007] on PostgreSQL.
         $missingEndTimeCount = DB::table('timetables')
-            ->where(function ($q) {
-                $q->whereNull('end_time')
-                  ->orWhere('end_time', '');
-            })
+            ->whereNull('end_time')
             ->count();
 
-        $registerIncompleteCount = DB::table('timetables')
-            ->where(function ($q) {
-                $q->whereNull('register_status')
-                  ->orWhere('register_status', '!=', 'confirmed');
-            })
-            ->count();
+        $registerIncompleteCount = $hasRegisterStatus
+            ? DB::table('timetables')
+                ->where(function ($q) {
+                    $q->whereNull('register_status')
+                      ->orWhere('register_status', '!=', 'confirmed');
+                })
+                ->count()
+            : 0;
 
         $activeSession = DB::table('exam_sessions')->where('is_active', true)->first();
 
         // Centralised Regular Examination Workspace Operational Metrics
+        $examBaseQuery = fn () => DB::table('timetables')
+            ->when($hasAssessmentType, fn ($q) => $q->where('assessment_type', 'exam'));
+
         $examWorkspaceMetrics = [
-            'total_exams' => DB::table('timetables')->where('assessment_type', 'exam')->count(),
-            'total_candidates' => Schema::hasTable('timetable_students')
-                ? DB::table('timetable_students')->join('timetables', 'timetable_students.timetable_id', '=', 'timetables.id')->where('timetables.assessment_type', 'exam')->count()
+            'total_exams' => $examBaseQuery()->count(),
+            'total_candidates' => $hasTimetableStudents
+                ? DB::table('timetable_students')
+                    ->join('timetables', 'timetable_students.timetable_id', '=', 'timetables.id')
+                    ->when($hasAssessmentType, fn ($q) => $q->where('timetables.assessment_type', 'exam'))
+                    ->count()
                 : 0,
-            'confirmed_registers' => DB::table('timetables')->where('assessment_type', 'exam')->where('register_status', 'confirmed')->count(),
-            'incomplete_registers' => DB::table('timetables')->where('assessment_type', 'exam')->where(function ($q) {
-                $q->whereNull('register_status')->orWhere('register_status', '!=', 'confirmed');
-            })->count(),
-            'today_exams' => DB::table('timetables')->where('assessment_type', 'exam')->whereDate('exam_date', now()->toDateString())->count(),
-            'live_checked_in' => Schema::hasTable('attendance_records')
-                ? DB::table('attendance_records')->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')->where('timetables.assessment_type', 'exam')->where('attendance_records.status', 'checked_in')->count()
+            'confirmed_registers' => $hasRegisterStatus
+                ? $examBaseQuery()->where('register_status', 'confirmed')->count()
                 : 0,
-            'live_submitted' => Schema::hasTable('attendance_records')
-                ? DB::table('attendance_records')->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')->where('timetables.assessment_type', 'exam')->where('attendance_records.status', 'submitted')->count()
+            'incomplete_registers' => $hasRegisterStatus
+                ? $examBaseQuery()->where(function ($q) {
+                    $q->whereNull('register_status')->orWhere('register_status', '!=', 'confirmed');
+                })->count()
+                : $examBaseQuery()->count(),
+            'today_exams' => $examBaseQuery()->whereDate('exam_date', now()->toDateString())->count(),
+            'live_checked_in' => $hasAttendanceRecords
+                ? DB::table('attendance_records')
+                    ->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
+                    ->when($hasAssessmentType, fn ($q) => $q->where('timetables.assessment_type', 'exam'))
+                    ->where('attendance_records.status', 'checked_in')
+                    ->count()
                 : 0,
-            'live_flagged' => Schema::hasTable('attendance_records')
-                ? DB::table('attendance_records')->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')->where('timetables.assessment_type', 'exam')->where('attendance_records.status', 'flagged')->count()
+            'live_submitted' => $hasAttendanceRecords
+                ? DB::table('attendance_records')
+                    ->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
+                    ->when($hasAssessmentType, fn ($q) => $q->where('timetables.assessment_type', 'exam'))
+                    ->where('attendance_records.status', 'submitted')
+                    ->count()
+                : 0,
+            'live_flagged' => $hasAttendanceRecords
+                ? DB::table('attendance_records')
+                    ->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
+                    ->when($hasAssessmentType, fn ($q) => $q->where('timetables.assessment_type', 'exam'))
+                    ->where('attendance_records.status', 'flagged')
+                    ->count()
                 : 0,
         ];
 
@@ -1512,6 +2207,46 @@ class AdminWebController extends Controller
                 ->get();
         }
 
+        $allExaminations = $hasExaminations
+            ? DB::table('examinations')
+                ->leftJoin('exam_sessions', 'examinations.exam_session_id', '=', 'exam_sessions.session_id')
+                ->select('examinations.*', 'exam_sessions.semester', 'exam_sessions.academic_year')
+                ->orderByDesc('examinations.id')
+                ->get()
+            : collect();
+
+        $examinations = $allExaminations
+            ->when($typeFilter !== '', fn ($c) => $c->where('assessment_type', $typeFilter))
+            ->when($request->filled('session_id'), fn ($c) => $c->where('exam_session_id', $request->integer('session_id')))
+            ->values();
+
+        if ($hasExaminations && $examinations->isNotEmpty()) {
+            $examIds = $examinations->pluck('id')->all();
+            $ttGrouped = DB::table('timetables')
+                ->whereIn('examination_id', $examIds)
+                ->select('id', 'examination_id', 'register_status')
+                ->get()
+                ->groupBy('examination_id');
+
+            $allCourseIds = $ttGrouped->flatten()->pluck('id')->all();
+            $regCountsByCourse = ! empty($allCourseIds) && $hasTimetableStudents
+                ? DB::table('timetable_students')->whereIn('timetable_id', $allCourseIds)
+                    ->select('timetable_id', DB::raw('COUNT(*) as cnt'))
+                    ->groupBy('timetable_id')->pluck('cnt', 'timetable_id')
+                : collect();
+
+            foreach ($examinations as $exGroup) {
+                $linked = $ttGrouped->get($exGroup->id, collect());
+                $cIds = $linked->pluck('id')->all();
+                $exGroup->courses_count = $linked->count();
+                $exGroup->confirmed_count = $linked->where('register_status', 'confirmed')->count();
+                $exGroup->total_registrations = collect($cIds)->sum(fn ($cid) => (int) ($regCountsByCourse[$cid] ?? 0));
+                $exGroup->unique_candidates = ! empty($cIds) && $hasTimetableStudents
+                    ? DB::table('timetable_students')->whereIn('timetable_id', $cIds)->distinct()->count('matric_no')
+                    : 0;
+            }
+        }
+
         return view('admin.timetable.index', compact(
             'entries',
             'sessions',
@@ -1524,6 +2259,9 @@ class AdminWebController extends Controller
             'roster',
             'rosterCount',
             'hasExaminerId',
+            'hasExaminations',
+            'examinations',
+            'allExaminations',
             'missingEndTimeCount',
             'registerIncompleteCount',
             'activeSession',
@@ -1550,7 +2288,7 @@ class AdminWebController extends Controller
         }
 
         try {
-            $id = DB::table('timetables')->insertGetId($data + ['created_at' => now(), 'updated_at' => now()]);
+            $id = DB::table('timetables')->insertGetId($data + ['created_at' => now(), 'updated_at' => now()], $timetableKey);
         } catch (UniqueConstraintViolationException) {
             return back()->withInput()->withErrors([
                 'course_code' => 'A timetable entry with the same course, date, time, venue, and assessment type already exists for this session.',
@@ -1560,6 +2298,8 @@ class AdminWebController extends Controller
         $this->audit('timetable.created', ['course_code' => $data['course_code'], 'exam_date' => $data['exam_date']], $request);
 
         $rosterAdded = 0;
+        $autoConfirmed = false;
+        $adminUser = (string) $request->session()->get('examiner_name', 'Admin');
 
         if (Schema::hasTable('timetable_students')) {
             if ($enrollmentMode === 'all') {
@@ -1569,13 +2309,29 @@ class AdminWebController extends Controller
                     'timetable_id'   => $id,
                     'matric_no'      => strtoupper(trim((string) $m)),
                     'candidate_type' => 'regular',
-                    'enrolled_by'    => (string) $request->session()->get('examiner_name', 'Admin'),
+                    'enrolled_by'    => $adminUser,
                     'created_at'     => now(),
                 ])->filter(fn ($r) => $r['matric_no'] !== '')->all();
 
                 if ($rows) {
                     DB::table('timetable_students')->insertOrIgnore($rows);
                     $rosterAdded = count($rows);
+
+                    if ($request->boolean('confirm_register') && Schema::hasColumn('timetables', 'register_status')) {
+                        DB::table('timetables')->where($timetableKey, $id)->update([
+                            'register_status'     => 'confirmed',
+                            'roster_confirmed_at' => now(),
+                            'roster_confirmed_by' => $adminUser,
+                            'updated_at'          => now(),
+                        ]);
+                        $this->audit('roster.confirmed', [
+                            'timetable_id' => $id,
+                            'course_code'  => $data['course_code'] ?? null,
+                            'candidates'   => $rosterAdded,
+                            'confirmed_by' => $adminUser,
+                        ], $request);
+                        $autoConfirmed = true;
+                    }
                 }
             } elseif ($enrollmentMode === 'csv' && $request->hasFile('roster_csv')) {
                 $request->validate(['roster_csv' => 'file|mimes:csv,txt|max:4096']);
@@ -1591,9 +2347,30 @@ class AdminWebController extends Controller
         }
 
         $typeParam = match($data['assessment_type'] ?? 'exam') { 'makeup' => 'makeup', 'test' => 'test', default => 'exam' };
-        $msg = 'Timetable entry created (Register Incomplete).' . ($rosterAdded ? " {$rosterAdded} candidate(s) loaded. Please review the roster below and click 'Confirm Register' when verified." : ' Please add candidate students and confirm the register before scanning can begin.');
+        $returnToExamId = ($request->input('return_to') === 'examination' && ! empty($data['examination_id']))
+            ? (int) $data['examination_id']
+            : null;
 
-        return redirect()->route('admin.timetable', ['type' => $typeParam])
+        if ($autoConfirmed) {
+            $dest = $returnToExamId
+                ? route('admin.examinations.show', $returnToExamId)
+                : route('admin.timetable', ['type' => $typeParam]);
+            return redirect($dest)
+                ->with('status', "Assessment scheduled and register confirmed with {$rosterAdded} candidate(s). Students can now generate QR passes.");
+        }
+
+        $msg = 'Timetable entry created (Register Incomplete).' . ($rosterAdded ? " {$rosterAdded} candidate(s) loaded. Please review the roster below and click 'Confirm Register' when verified." : ' Please load cohort candidates or add students below, then click \'Confirm Register\' before scanning or pass generation can begin.');
+
+        if ($returnToExamId && ! $request->boolean('open_roster')) {
+            return redirect()->route('admin.examinations.show', $returnToExamId)
+                ->with('status', $msg);
+        }
+
+        $redirectParams = $request->has('enrollment_mode')
+            ? ['type' => $typeParam, 'edit' => $id]
+            : ['type' => $typeParam];
+
+        return redirect()->route('admin.timetable', $redirectParams)
             ->with('status', $msg);
     }
 
@@ -3452,20 +4229,37 @@ class AdminWebController extends Controller
         $trace = null;
 
         if ($queryText !== '') {
-            $like = '%' . $queryText . '%';
+            $like = '%' . strtolower($queryText) . '%';
             $results = DB::table('students')
                 ->leftJoin('departments', 'students.department_id', '=', 'departments.dept_id')
                 ->leftJoin('payment_records', 'students.matric_no', '=', 'payment_records.student_id')
                 ->leftJoin('qr_tokens', 'students.matric_no', '=', 'qr_tokens.student_id')
                 ->where(fn ($query) => $query
-                    ->where('students.matric_no', 'like', $like)
-                    ->orWhere('students.full_name', 'like', $like)
-                    ->orWhere('payment_records.rrr_number', 'like', $like)
-                    ->orWhere('qr_tokens.token_id', 'like', $like))
+                    ->whereRaw('LOWER(students.matric_no) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(students.full_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(payment_records.rrr_number, \'\')) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(qr_tokens.token_id, \'\')) LIKE ?', [$like]))
                 ->select('students.matric_no', 'students.full_name', 'students.level', 'departments.dept_name', 'payment_records.rrr_number', 'qr_tokens.status as token_status')
                 ->distinct()
                 ->limit(20)
                 ->get();
+
+            if ($results->isEmpty() && Schema::hasTable('official_students')) {
+                $results = DB::table('official_students')
+                    ->where(fn ($query) => $query
+                        ->whereRaw('LOWER(matric_number) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(full_name) LIKE ?', [$like]))
+                    ->select(
+                        'matric_number as matric_no',
+                        'full_name',
+                        'level',
+                        'department as dept_name',
+                        DB::raw('NULL as rrr_number'),
+                        DB::raw('NULL as token_status')
+                    )
+                    ->limit(20)
+                    ->get();
+            }
 
             $matric = $request->input('student') ?: optional($results->first())->matric_no;
             if ($matric) {
@@ -3475,26 +4269,60 @@ class AdminWebController extends Controller
                     ->select('students.*', 'departments.dept_name', 'departments.faculty')
                     ->first();
 
+                if (! $selected && Schema::hasTable('official_students')) {
+                    $off = DB::table('official_students')->where('matric_number', $matric)->first();
+                    if ($off) {
+                        $selected = (object) [
+                            'matric_no'          => $off->matric_number,
+                            'full_name'          => $off->full_name,
+                            'department_id'      => null,
+                            'dept_name'          => $off->department,
+                            'faculty'            => $off->faculty,
+                            'level'              => $off->level,
+                            'session_id'         => DB::table('exam_sessions')->where('is_active', true)->value('session_id'),
+                            'profile_photo_path' => null,
+                        ];
+                    }
+                }
+
                 if ($selected) {
                     $payment = DB::table('payment_records')->where('student_id', $matric)->orderByDesc('verified_at')->first();
                     $token = DB::table('qr_tokens')->where('student_id', $matric)->orderByDesc('issued_at')->first();
                     $scans = DB::table('verification_logs')
                         ->join('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
                         ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
+                        ->leftJoin('timetables', 'verification_logs.timetable_id', '=', 'timetables.id')
                         ->where('qr_tokens.student_id', $matric)
-                        ->select('verification_logs.*', 'examiners.full_name as examiner_name')
+                        ->select('verification_logs.*', 'examiners.full_name as examiner_name', 'timetables.course_code')
                         ->orderByDesc('verification_logs.timestamp')
                         ->limit(25)
                         ->get();
-                    $nextExam = DB::table('timetables')
+                    $attendances = Schema::hasTable('attendance_records')
+                        ? DB::table('attendance_records')
+                            ->leftJoin('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
+                            ->leftJoin('examiners as entry_ex', 'attendance_records.entry_examiner_id', '=', 'entry_ex.examiner_id')
+                            ->leftJoin('examiners as exit_ex', 'attendance_records.exit_examiner_id', '=', 'exit_ex.examiner_id')
+                            ->where('attendance_records.matric_no', $matric)
+                            ->select(
+                                'attendance_records.*',
+                                'timetables.course_code',
+                                'timetables.course_title',
+                                'entry_ex.full_name as entry_examiner_name',
+                                'exit_ex.full_name as exit_examiner_name'
+                            )
+                            ->orderByDesc('attendance_records.checked_in_at')
+                            ->limit(20)
+                            ->get()
+                        : collect();
+                    $nextExam = !empty($selected->department_id) ? DB::table('timetables')
                         ->where('department_id', $selected->department_id)
                         ->where('level', (string) ($selected->level ?? ''))
                         ->where('exam_session_id', $selected->session_id)
                         ->whereDate('exam_date', '>=', today())
                         ->orderBy('exam_date')
                         ->orderBy('start_time')
-                        ->first();
-                    $trace = compact('payment', 'token', 'scans', 'nextExam') + ['counts' => $scans->groupBy('decision')->map->count()];
+                        ->first() : null;
+                    $trace = compact('payment', 'token', 'scans', 'attendances', 'nextExam') + ['counts' => $scans->groupBy('decision')->map->count()];
                 }
             }
         }
@@ -3518,13 +4346,42 @@ class AdminWebController extends Controller
             ->groupBy('verification_logs.decision')
             ->pluck('aggregate', 'decision');
 
+        $hasRegisterStatusCol = Schema::hasTable('timetables') && Schema::hasColumn('timetables', 'register_status');
+        $hasTimetableStudents = Schema::hasTable('timetable_students');
+        $hasAttendanceRecords = Schema::hasTable('attendance_records');
+
         $todaysExams = DB::table('timetables')
             ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
             ->whereDate('exam_date', $today)
             ->select('timetables.*', 'departments.dept_name')
             ->orderBy('start_time')
             ->limit(8)
-            ->get();
+            ->get()
+            ->map(function ($row) use ($hasRegisterStatusCol, $hasTimetableStudents, $hasAttendanceRecords) {
+                $row->canonical_type = \App\Services\AssessmentTimeService::normalizeType($row->assessment_type ?? null);
+                if (!empty($row->start_time) && !empty($row->end_time)) {
+                    try {
+                        $mins = (int) Carbon::parse($row->start_time)->diffInMinutes(Carbon::parse($row->end_time));
+                        $h = intdiv($mins, 60);
+                        $m = $mins % 60;
+                        $row->duration_label = trim(($h > 0 ? "{$h}h " : '') . ($m > 0 ? "{$m}m" : ($h > 0 ? '' : '0m')));
+                    } catch (\Throwable) {
+                        $row->duration_label = '—';
+                    }
+                } else {
+                    $row->duration_label = 'Incomplete time';
+                }
+                $row->enrolled_count = $hasTimetableStudents
+                    ? (int) DB::table('timetable_students')->where('timetable_id', $row->id)->count()
+                    : 0;
+                $row->checked_in_count = $hasAttendanceRecords
+                    ? (int) DB::table('attendance_records')->where('timetable_id', $row->id)->count()
+                    : 0;
+                $row->is_register_confirmed = $hasRegisterStatusCol
+                    ? (($row->register_status ?? 'incomplete') === 'confirmed')
+                    : ($row->enrolled_count > 0);
+                return $row;
+            });
 
         $recentLogs = $this->verificationLogQuery(new Request())
             ->whereIn('verification_logs.decision', ['DUPLICATE', 'REJECTED'])
@@ -3548,6 +4405,24 @@ class AdminWebController extends Controller
                 ? DB::table('students')
                     ->where('photo_status', 'pending_admin_approval')
                     ->when($isLive && $demoMatrics->isNotEmpty(), fn ($q) => $q->whereNotIn('matric_no', $demoMatrics))
+                    ->count()
+                : 0,
+            'pending_photo_change_requests' => Schema::hasTable('profile_photo_change_requests')
+                ? DB::table('profile_photo_change_requests')->where('status', 'pending')->count()
+                : 0,
+            'unconfirmed_registers' => Schema::hasTable('timetables')
+                ? DB::table('timetables')
+                    ->when($activeSession, fn ($q) => $q->where('exam_session_id', $activeSession->session_id))
+                    ->where('status', '!=', 'cancelled')
+                    ->when($hasRegisterStatusCol, fn ($q) => $q->where(fn ($sub) => $sub->whereNull('register_status')->orWhere('register_status', '!=', 'confirmed')))
+                    ->count()
+                : 0,
+            // end_time is a SQL TIME column; never compare to '' for PostgreSQL compatibility
+            'missing_end_times' => Schema::hasTable('timetables')
+                ? DB::table('timetables')
+                    ->when($activeSession, fn ($q) => $q->where('exam_session_id', $activeSession->session_id))
+                    ->where('status', '!=', 'cancelled')
+                    ->whereNull('end_time')
                     ->count()
                 : 0,
             'students' => Schema::hasTable('students')
@@ -3692,7 +4567,38 @@ class AdminWebController extends Controller
                 });
         }
 
-        return compact('activeSession', 'metrics', 'riskMetrics', 'todaysExams', 'recentLogs', 'recentActivity', 'readiness', 'alerts', 'permissions', 'currentRole', 'intelligenceReport', 'liveSessions');
+        $unconfirmedAssessments = Schema::hasTable('timetables')
+            ? DB::table('timetables')
+                ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
+                ->when($activeSession, fn ($q) => $q->where('timetables.exam_session_id', $activeSession->session_id))
+                ->where('timetables.status', '!=', 'cancelled')
+                ->when($hasRegisterStatusCol, fn ($q) => $q->where(fn ($sub) => $sub->whereNull('timetables.register_status')->orWhere('timetables.register_status', '!=', 'confirmed')))
+                ->select('timetables.id', 'timetables.course_code', 'timetables.course_title', 'timetables.exam_date', 'timetables.assessment_type', 'departments.dept_name')
+                ->orderBy('timetables.exam_date')
+                ->orderBy('timetables.start_time')
+                ->limit(5)
+                ->get()
+            : collect();
+
+        $attendanceOverview = [
+            'checked_in' => 0,
+            'submitted'  => 0,
+            'flagged'    => 0,
+        ];
+        if ($hasAttendanceRecords) {
+            $attCounts = DB::table('attendance_records')
+                ->when($activeSession, fn ($q) => $q->where('session_id', $activeSession->session_id))
+                ->select('status', DB::raw('COUNT(*) as aggregate'))
+                ->groupBy('status')
+                ->pluck('aggregate', 'status');
+            $attendanceOverview = [
+                'checked_in' => (int) ($attCounts['checked_in'] ?? 0),
+                'submitted'  => (int) ($attCounts['submitted'] ?? 0),
+                'flagged'    => (int) ($attCounts['flagged'] ?? 0),
+            ];
+        }
+
+        return compact('activeSession', 'metrics', 'riskMetrics', 'todaysExams', 'unconfirmedAssessments', 'attendanceOverview', 'recentLogs', 'recentActivity', 'readiness', 'alerts', 'permissions', 'currentRole', 'intelligenceReport', 'liveSessions');
     }
 
     private function verificationLogQuery(Request $request)
@@ -3755,9 +4661,12 @@ class AdminWebController extends Controller
         $scan = DB::table('verification_logs')
             ->leftJoin('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
             ->leftJoin('students', 'qr_tokens.student_id', '=', 'students.matric_no')
+            ->leftJoin('official_students', 'qr_tokens.student_id', '=', 'official_students.matric_number')
             ->leftJoin('departments', 'students.department_id', '=', 'departments.dept_id')
             ->leftJoin('exam_sessions', 'students.session_id', '=', 'exam_sessions.session_id')
             ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
+            ->leftJoin('timetables as vl_tt', 'verification_logs.timetable_id', '=', 'vl_tt.id')
+            ->leftJoin('timetables as qt_tt', 'qr_tokens.timetable_id', '=', 'qt_tt.id')
             ->where('verification_logs.log_id', $logId)
             ->select(
                 'verification_logs.*',
@@ -3766,18 +4675,23 @@ class AdminWebController extends Controller
                 $timetableSelect,
                 'qr_tokens.issued_at',
                 'qr_tokens.used_at',
-                'students.full_name',
+                DB::raw('COALESCE(students.full_name, official_students.full_name) as full_name'),
                 'students.photo_path',
                 'students.department_id',
                 'students.session_id',
-                'students.level',
+                DB::raw('COALESCE(students.level, official_students.level) as level'),
                 'students.created_at as registered_at',
-                'departments.dept_name',
-                'departments.faculty',
+                DB::raw('COALESCE(departments.dept_name, official_students.department) as dept_name'),
+                DB::raw('COALESCE(departments.faculty, official_students.faculty) as faculty'),
                 'exam_sessions.semester',
                 'exam_sessions.academic_year',
                 'examiners.full_name as examiner_name',
-                'examiners.username as examiner_username'
+                'examiners.username as examiner_username',
+                DB::raw('COALESCE(vl_tt.course_code, qt_tt.course_code) as course_code'),
+                DB::raw('COALESCE(vl_tt.course_title, qt_tt.course_title) as course_title'),
+                DB::raw('COALESCE(vl_tt.venue, qt_tt.venue) as venue'),
+                DB::raw('COALESCE(vl_tt.assessment_type, qt_tt.assessment_type) as assessment_type'),
+                DB::raw('COALESCE(vl_tt.exam_date, qt_tt.exam_date) as scan_exam_date')
             )
             ->first();
 
@@ -3851,25 +4765,39 @@ class AdminWebController extends Controller
 
     private function validateTimetable(Request $request): array
     {
-        $hasExaminerCol = Schema::hasColumn('timetables', 'examiner_id');
-        $examinerRules  = $hasExaminerCol
+        $hasExaminerCol   = Schema::hasColumn('timetables', 'examiner_id');
+        $hasExaminations  = Schema::hasTable('examinations') && Schema::hasColumn('timetables', 'examination_id');
+        $examinerRules    = $hasExaminerCol
             ? ['required', 'integer', 'exists:examiners,examiner_id']
             : ['sometimes', 'nullable'];
+        $examinationRules = $hasExaminations
+            ? ['nullable', 'integer', 'exists:examinations,id']
+            : ['sometimes', 'nullable'];
+
         $data = $request->validate([
             'exam_session_id' => 'required|integer|exists:exam_sessions,session_id',
-            'department_id' => 'required|integer|exists:departments,dept_id',
-            'level' => 'required|string|in:100,200,300,400,500',
-            'course_code' => 'required|string|max:20',
-            'course_title' => 'nullable|string|max:255',
-            'exam_date' => 'required|date',
-            'start_time' => 'required',
-            'end_time' => 'required|after:start_time',
-            'venue' => 'required|string|max:255',
+            'examination_id'  => $examinationRules,
+            'department_id'   => 'required|integer|exists:departments,dept_id',
+            'level'           => 'required|string|in:100,200,300,400,500',
+            'course_code'     => 'required|string|max:20',
+            'course_title'    => 'nullable|string|max:255',
+            'exam_date'       => 'required|date',
+            'start_time'      => 'required',
+            'end_time'        => 'required|after:start_time',
+            'venue'           => 'required|string|max:255',
             'assessment_type' => ['nullable', Rule::in(['exam', 'test', 'makeup'])],
-            'status' => 'required|string|in:scheduled,active,completed,cancelled',
+            'status'          => 'required|string|in:scheduled,active,completed,cancelled',
             'payment_required' => ['nullable', Rule::in(['inherit', '1', '0'])],
-            'examiner_id' => $examinerRules,
+            'examiner_id'     => $examinerRules,
         ]);
+
+        $data['course_code'] = strtoupper(trim((string) $data['course_code']));
+
+        if (! $hasExaminations) {
+            unset($data['examination_id']);
+        } elseif (empty($data['examination_id'])) {
+            $data['examination_id'] = null;
+        }
 
         if (Schema::hasColumn('timetables', 'assessment_type')) {
             $data['assessment_type'] ??= 'exam';
@@ -4287,22 +5215,86 @@ class AdminWebController extends Controller
             ? DB::table('departments')->orderBy('dept_name')->pluck('dept_name')->all()
             : [];
 
+        $activeTab = (string) $request->query('tab', 'hierarchy');
+        if (! in_array($activeTab, ['hierarchy', 'assessments', 'verification', 'feed'], true)) {
+            $activeTab = 'hierarchy';
+        }
+
         $filters = [
-            'department' => $request->query('department'),
-            'level'      => $request->query('level'),
-            'status'     => $request->query('status'),
-            'type'       => $request->query('type'),
-            'q'          => $request->query('q'),
+            'department'     => $request->query('department'),
+            'level'          => $request->query('level'),
+            'status'         => $request->query('status'),
+            'type'           => $request->query('type'),
+            'q'              => $request->query('q'),
+            'decision'       => $request->query('decision'),
+            'outcome_type'   => $request->query('outcome_type'),
+            'examiner_id'    => $request->query('examiner_id'),
+            'date_from'      => $request->query('date_from'),
+            'date_to'        => $request->query('date_to'),
+            'session_id'     => $selectedSessionId,
+            'timetable_id'   => $selectedTimetableId ?: null,
+            'examination_id' => $request->query('examination_id') ? (int) $request->query('examination_id') : null,
         ];
 
         $groupingService = app(AttendanceGroupingService::class);
         $result = $groupingService->getGroupedAttendance($selectedSessionId, $selectedTimetableId ?: null, $filters);
 
         $hierarchy             = $result['hierarchy'];
+        $departmentDirectory   = $result['department_directory'] ?? [];
+        $departmentLevels      = $result['department_levels'] ?? [];
         $summary               = $result['overall_summary'];
         $totalStudentsCount    = $result['total_students_count'];
         $totalDepartmentsCount = $result['total_departments_count'];
         $selectedTimetable     = $result['timetable'];
+
+        $examinationOverview = $groupingService->getExaminationOverview($selectedSessionId, $filters);
+        $assessmentOverview  = $groupingService->getAssessmentOverview($selectedSessionId, $filters);
+        $verificationData    = $groupingService->getGroupedVerificationLogs($filters);
+        $examiners          = Schema::hasTable('examiners')
+            ? DB::table('examiners')->orderBy('full_name')->get()
+            : collect();
+
+        $feedQuery = $this->verificationLogQuery($request)
+            ->leftJoin('timetables as vl_tt', 'verification_logs.timetable_id', '=', 'vl_tt.id')
+            ->leftJoin('timetables as qt_tt', 'qr_tokens.timetable_id', '=', 'qt_tt.id')
+            ->addSelect(DB::raw('COALESCE(vl_tt.course_code, qt_tt.course_code) as course_code'));
+
+        if ($selectedSessionId) {
+            $feedQuery->where(fn ($q) => $q
+                ->where('qr_tokens.session_id', $selectedSessionId)
+                ->orWhere('vl_tt.exam_session_id', $selectedSessionId)
+                ->orWhere('qt_tt.exam_session_id', $selectedSessionId));
+        }
+        if ($selectedTimetableId) {
+            $feedQuery->where(fn ($q) => $q
+                ->where('verification_logs.timetable_id', $selectedTimetableId)
+                ->orWhere('qr_tokens.timetable_id', $selectedTimetableId));
+        }
+        if (!empty($filters['department'])) {
+            $deptLow = strtolower(trim((string) $filters['department']));
+            $feedQuery->whereRaw("LOWER(COALESCE(official_students.department, departments.dept_name, '')) = ?", [$deptLow]);
+        }
+        if (!empty($filters['level'])) {
+            $digits = preg_replace('/[^0-9]/', '', (string) $filters['level']);
+            if ($digits !== '') {
+                $feedQuery->whereRaw("COALESCE(official_students.level, students.level, '') LIKE ?", ["%{$digits}%"]);
+            }
+        }
+        if (!empty($filters['outcome_type'])) {
+            $ot = strtolower(trim((string) $filters['outcome_type']));
+            if ($ot === 'entry') {
+                $feedQuery->where('verification_logs.decision', 'APPROVED')
+                    ->whereNotIn(DB::raw("LOWER(COALESCE(verification_logs.scan_classification, ''))"), ['departure', 'exit', 'late_exit', 'submission']);
+            } elseif ($ot === 'exit') {
+                $feedQuery->where('verification_logs.decision', 'APPROVED')
+                    ->whereIn(DB::raw("LOWER(COALESCE(verification_logs.scan_classification, ''))"), ['departure', 'exit', 'late_exit', 'submission']);
+            } elseif ($ot === 'duplicate') {
+                $feedQuery->where('verification_logs.decision', 'DUPLICATE');
+            } elseif ($ot === 'rejected') {
+                $feedQuery->where('verification_logs.decision', 'REJECTED');
+            }
+        }
+        $verificationLogs = $feedQuery->paginate(30)->withQueryString();
 
         return view('admin.attendance.index', compact(
             'sessions',
@@ -4312,10 +5304,18 @@ class AdminWebController extends Controller
             'selectedTimetable',
             'departments',
             'hierarchy',
+            'departmentDirectory',
+            'departmentLevels',
             'summary',
             'totalStudentsCount',
             'totalDepartmentsCount',
-            'filters'
+            'filters',
+            'activeTab',
+            'examinationOverview',
+            'assessmentOverview',
+            'verificationData',
+            'verificationLogs',
+            'examiners'
         ));
     }
 

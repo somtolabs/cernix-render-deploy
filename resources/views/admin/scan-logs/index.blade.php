@@ -165,8 +165,11 @@
 
     /* Scans Timeline for Student */
     .sl-student-scans-tray {
-        background:rgba(15,32,80,.03); border:1px solid var(--line);
-        border-radius:8px; padding:10px 12px; display:grid; gap:6px;
+        background:rgba(51,71,95,.03); border:1px solid var(--line);
+        border-radius:8px; padding:10px 12px; display:none; gap:6px;
+    }
+    .sl-student-scans-tray.open {
+        display:grid;
     }
     .sl-scan-entry {
         display:flex; align-items:center; justify-content:space-between;
@@ -177,9 +180,9 @@
         font-weight:900; font-size:10px; text-transform:uppercase; letter-spacing:.05em;
         padding:2px 7px; border-radius:4px;
     }
-    .sl-badge-decision.APPROVED  { background:rgba(5,150,105,.12); color:var(--emerald); }
-    .sl-badge-decision.REJECTED  { background:rgba(220,38,38,.12); color:var(--red); }
-    .sl-badge-decision.DUPLICATE { background:rgba(217,119,6,.14); color:#b45309; }
+    .sl-badge-decision.APPROVED  { background:rgba(85,117,101,.11); color:var(--emerald); }
+    .sl-badge-decision.REJECTED  { background:rgba(138,91,91,.11);  color:var(--red); }
+    .sl-badge-decision.DUPLICATE { background:rgba(138,117,85,.11); color:var(--amber); }
 
     /* Flat View Row */
     .sl-flat-row {
@@ -223,6 +226,10 @@
             width:100%; border-top:1px solid var(--line); padding-top:8px;
         }
         .sl-flat-row { grid-template-columns:8px 36px minmax(0, 1fr); padding:12px 14px; gap:10px; }
+        .sl-flat-row > div:last-child { grid-column:2 / -1; justify-self:start; }
+    }
+    @media (max-width:420px) {
+        .sl-fg.col-dates > div { grid-template-columns:1fr !important; }
     }
     @media (max-width:360px) {
         .sl-stat { min-width:100% !important; border-right:0 !important; }
@@ -385,9 +392,6 @@
                             <span class="sl-dept-chevron" aria-hidden="true">&dtrif;</span>
                             <div>
                                 <h2 class="sl-dept-title">{{ $deptName }}</h2>
-                                <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">
-                                    {{ $dSum['total_students'] }} Student{{ $dSum['total_students'] !== 1 ? 's' : '' }} &middot; {{ $dSum['total_scans'] }} Scan{{ $dSum['total_scans'] !== 1 ? 's' : '' }}
-                                </div>
                             </div>
                         </div>
                         <div class="sl-dept-badges">
@@ -454,7 +458,7 @@
                                             </div>
 
                                             {{-- Scans Timeline Tray --}}
-                                            <div class="sl-student-scans-tray" id="st-scans-{{ $cleanId }}">
+                                            <div class="sl-student-scans-tray open" id="st-scans-{{ $cleanId }}">
                                                 @foreach($st['scans'] as $sc)
                                                     <div class="sl-scan-entry">
                                                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">

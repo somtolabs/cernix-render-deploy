@@ -5,6 +5,7 @@ namespace App\Services;
 use Carbon\Carbon;
 use DateTimeZone;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 class AssessmentTimeService
@@ -374,5 +375,41 @@ class AssessmentTimeService
         }
 
         return $assessment;
+    }
+
+    /**
+     * Determine whether an assessment requires prior school fee verification.
+     * Tests and make-up examinations are unconditionally fee-exempt.
+     */
+    public static function requiresPayment(object $exam): bool
+    {
+        $type = self::normalizeType($exam->assessment_type ?? null);
+        if ($type === self::TYPE_TEST || $type === self::TYPE_MAKEUP) {
+            return false;
+        }
+
+        $paymentOverride = property_exists($exam, 'payment_required') ? $exam->payment_required : null;
+        if (
+            self::settingBoolean('allow_payment_not_required_exams', true)
+            && Schema::hasColumn('timetables', 'payment_required')
+            && $paymentOverride !== null
+        ) {
+            return (bool) $paymentOverride;
+        }
+
+        return self::settingBoolean('default_exam_payment_required', true);
+    }
+
+    private static function settingBoolean(string $key, bool $default): bool
+    {
+        if (! Schema::hasTable('cernix_settings')) {
+            return $default;
+        }
+
+        $value = DB::table('cernix_settings')->where('key', $key)->value('value');
+
+        return $value === null
+            ? $default
+            : in_array(strtolower((string) $value), ['1', 'true', 'yes', 'on'], true);
     }
 }

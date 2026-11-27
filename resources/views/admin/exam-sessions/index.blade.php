@@ -3,13 +3,18 @@
 @section('admin-title', 'Exam Sessions')
 
 @section('admin-content')
+@php $isSuperSessionAdmin = \App\Support\Roles::isSuperAdmin(session('examiner_role')); @endphp
 <div class="admin-page-head">
     <div>
         <div class="cx-eyebrow">Session Management</div>
         <h1>Exam Sessions</h1>
-        <p>View and manage the active exam session. Each session ties together student registrations, timetables, QR passes, and verification records.</p>
+        <p>View and track examination sessions. Each session ties together student registrations, timetables, QR passes, and verification records.</p>
     </div>
-    <span class="admin-status amber">Coming Soon</span>
+    @if($isSuperSessionAdmin)
+        <a class="admin-action ghost" href="{{ route('admin.settings') }}#sessions">Manage in Settings</a>
+    @else
+        <span class="admin-status neutral">Read Only</span>
+    @endif
 </div>
 
 <section class="admin-section">

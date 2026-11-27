@@ -416,4 +416,125 @@ class AttendanceGroupingAndMatriculationOrganisationTest extends TestCase
         $resp->assertSee('OGUNDIPE BABATUNDE OLUWASEGUN');
         $resp->assertDontSee('ADEYEMI OLUWASEUN SENIOR');
     }
+
+    public function test_attendance_hierarchical_drilldown_preserves_context_for_admin_and_super_admin(): void
+    {
+        DB::table('attendance_records')->insert([
+            'matric_no'         => '220404001',
+            'timetable_id'      => $this->timetableId,
+            'session_id'        => $this->sessionId,
+            'status'            => 'submitted',
+            'checked_in_at'     => '2026-11-20 09:05:00',
+            'submitted_at'      => '2026-11-20 11:45:00',
+            'checkin_method'    => 'qr_scan',
+            'entry_examiner_id' => $this->examinerId,
+            'exit_examiner_id'  => $this->examinerId,
+            'created_at'        => now(),
+            'updated_at'        => now(),
+        ]);
+
+        // 1. Admin: Overview -> Department -> Level -> Individual Student Record (including REGISTRY_ONLY 250404003) -> Back link
+        $this->actingAsAdmin()->get(route('admin.attendance', ['session_id' => $this->sessionId]))
+            ->assertOk()
+            ->assertSee('Departments Overview')
+            ->assertSee('Computer Science');
+
+        $this->actingAsAdmin()->get(route('admin.attendance', [
+            'session_id' => $this->sessionId,
+            'department' => 'Computer Science',
+            'level'      => '400',
+        ]))->assertOk()
+            ->assertSee('All Levels')
+            ->assertSee('OGUNDIPE BABATUNDE OLUWASEGUN')
+            ->assertDontSee('OKAFOR CHUKWUDI FRESHMAN');
+
+        $this->actingAsAdmin()->get(route('admin.students.show', [
+            'student'    => '250404003',
+            'from'       => 'attendance',
+            'session_id' => $this->sessionId,
+            'department' => 'Computer Science',
+            'level'      => '100',
+        ]))->assertOk()
+            ->assertSee('OKAFOR CHUKWUDI FRESHMAN')
+            ->assertSee('Back to Attendance');
+
+        // 2. Super Admin role parity on same Attendance journey
+        $superId = DB::table('examiners')->insertGetId([
+            'username'      => 'super_att_test',
+            'full_name'     => 'Super Admin Test',
+            'password_hash' => bcrypt('password123'),
+            'role'          => 'super_admin',
+            'is_active'     => 1,
+            'created_at'    => now(),
+        ]);
+
+        $this->withSession([
+            'examiner_id'       => $superId,
+            'examiner_username' => 'super_att_test',
+            'examiner_name'     => 'Super Admin Test',
+            'examiner_role'     => 'super_admin',
+        ])->get(route('admin.students.show', [
+            'student'    => '220404001',
+            'from'       => 'attendance',
+            'session_id' => $this->sessionId,
+            'department' => 'Computer Science',
+            'level'      => '400',
+        ]))->assertOk()
+            ->assertSee('Chronological Activity')
+            ->assertSee('CSC401')
+            ->assertSee('Back to Attendance');
+    }
+
+    public function test_consolidated_attendance_tabs_render_assessments_and_nested_verification_activity(): void
+    {
+        $tokenId = (string) \Illuminate\Support\Str::uuid();
+        DB::table('qr_tokens')->insert([
+            'token_id'          => $tokenId,
+            'student_id'        => '220404001',
+            'session_id'        => $this->sessionId,
+            'timetable_id'      => $this->timetableId,
+            'encrypted_payload' => 'enc-test-payload',
+            'hmac_signature'    => 'hmac-test-signature',
+            'status'            => 'USED',
+            'issued_at'         => now(),
+        ]);
+
+        DB::table('verification_logs')->insert([
+            'token_id'            => $tokenId,
+            'examiner_id'         => $this->examinerId,
+            'timetable_id'        => $this->timetableId,
+            'decision'            => 'APPROVED',
+            'scan_classification' => 'regular_scan',
+            'timestamp'           => '2026-11-20 09:05:00',
+            'ip_address'          => '127.0.0.1',
+            'device_fp'           => 'device-test',
+        ]);
+
+        // Assessment Attendance tab
+        $this->actingAsAdmin()->get(route('admin.attendance', [
+            'tab'        => 'assessments',
+            'session_id' => $this->sessionId,
+        ]))->assertOk()
+            ->assertSee('CSC401')
+            ->assertSee('Artificial Intelligence');
+
+        // Verification Activity (Dept -> Level -> Assessment -> Student -> Scans)
+        $this->actingAsAdmin()->get(route('admin.attendance', [
+            'tab'        => 'verification',
+            'session_id' => $this->sessionId,
+        ]))->assertOk()
+            ->assertSee('Computer Science')
+            ->assertSee('400 Level')
+            ->assertSee('CSC401')
+            ->assertSee('OGUNDIPE BABATUNDE OLUWASEGUN')
+            ->assertSee('Entry Verification');
+
+        // Chronological Feed tab
+        $this->actingAsAdmin()->get(route('admin.attendance', [
+            'tab'        => 'feed',
+            'session_id' => $this->sessionId,
+        ]))->assertOk()
+            ->assertSee('OGUNDIPE BABATUNDE OLUWASEGUN')
+            ->assertSee('CSC401');
+    }
 }

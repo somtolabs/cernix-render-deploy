@@ -203,6 +203,8 @@ class AttendanceGroupingService
             $scanQuery = DB::table('verification_logs')
                 ->leftJoin('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
                 ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
+                ->leftJoin('timetables as vl_tt', 'verification_logs.timetable_id', '=', 'vl_tt.id')
+                ->leftJoin('timetables as qt_tt', 'qr_tokens.timetable_id', '=', 'qt_tt.id')
                 ->whereIn('qr_tokens.student_id', $allMatrics);
 
             if ($timetableId) {
@@ -216,7 +218,11 @@ class AttendanceGroupingService
                 'verification_logs.*',
                 'qr_tokens.student_id as matric_no',
                 'examiners.full_name as examiner_name',
-                'examiners.username as examiner_username'
+                'examiners.username as examiner_username',
+                DB::raw('COALESCE(verification_logs.timetable_id, qr_tokens.timetable_id) as resolved_timetable_id'),
+                DB::raw('COALESCE(vl_tt.course_code, qt_tt.course_code) as course_code'),
+                DB::raw('COALESCE(vl_tt.course_title, qt_tt.course_title) as course_title'),
+                DB::raw('COALESCE(vl_tt.venue, qt_tt.venue) as venue')
             )->orderBy('verification_logs.timestamp')->get();
 
             foreach ($scans as $scan) {
@@ -231,6 +237,10 @@ class AttendanceGroupingService
                         'examiner_name'       => $scan->examiner_name ?? $scan->examiner_username ?? 'Examiner',
                         'device_fp'           => $scan->device_fp ?? null,
                         'ip_address'          => $scan->ip_address ?? null,
+                        'timetable_id'        => $scan->resolved_timetable_id,
+                        'course_code'         => $scan->course_code,
+                        'course_title'        => $scan->course_title,
+                        'venue'               => $scan->venue,
                     ];
                 }
             }
@@ -298,10 +308,119 @@ class AttendanceGroupingService
                 $student['registry_status']      = 'unmapped';
             }
 
-            // Photo from portal account if available
-            $student['profile_photo_path'] = $portal->profile_photo_path ?? $portal->photo_path ?? null;
+            // Cosmetic profile photo only — never expose verification selfie fallback as avatar
+            $student['profile_photo_path'] = $portal->profile_photo_path ?? null;
 
             $enrichedStudents[] = $student;
+        }
+
+        // Compute department directory & level index before drilling into a single department/level
+        $preDrillFiltered = collect($enrichedStudents)->filter(function ($st) use ($filters) {
+            if (!empty($filters['q'])) {
+                $q = strtolower(trim((string) $filters['q']));
+                if (!str_contains(strtolower($st['full_name'] ?? ''), $q) && !str_contains(strtolower($st['matric_no'] ?? ''), $q)) {
+                    return false;
+                }
+            }
+            if (!empty($filters['status'])) {
+                $targetStatus = strtolower(trim((string) $filters['status']));
+                if (in_array($targetStatus, ['yet_to_appear', 'not_checked_in', 'absent'], true)) {
+                    if ($st['status'] !== 'not_checked_in') return false;
+                } elseif ($st['status'] !== $targetStatus) {
+                    return false;
+                }
+            }
+            return true;
+        });
+
+        $departmentDirectory = [];
+        foreach ($preDrillFiltered as $st) {
+            $dName = $st['department'];
+            $lKey = $st['level_key'];
+            $lLabel = $st['level_label'];
+            if (!isset($departmentDirectory[$dName])) {
+                $departmentDirectory[$dName] = [
+                    'department_name'  => $dName,
+                    'department_code'  => $st['department_code'] ?? null,
+                    'faculty'          => $st['faculty'] ?? null,
+                    'total_candidates' => 0,
+                    'total_present'    => 0,
+                    'checked_in'       => 0,
+                    'submitted'        => 0,
+                    'flagged'          => 0,
+                    'yet_to_appear'    => 0,
+                    'submit_rate'      => 0,
+                    'present_rate'     => 0,
+                    'needs_attention'  => false,
+                    'assessment_codes' => [],
+                    'assessments_count'=> 0,
+                    'levels'           => [],
+                ];
+            }
+            foreach ($st['attendances'] ?? [] as $attItem) {
+                $cc = trim((string) ($attItem['course_code'] ?? ''));
+                if ($cc !== '' && !in_array($cc, $departmentDirectory[$dName]['assessment_codes'], true)) {
+                    $departmentDirectory[$dName]['assessment_codes'][] = $cc;
+                }
+            }
+            if (!empty($st['course_code']) && !in_array($st['course_code'], $departmentDirectory[$dName]['assessment_codes'], true)) {
+                $departmentDirectory[$dName]['assessment_codes'][] = $st['course_code'];
+            }
+            if (!isset($departmentDirectory[$dName]['levels'][$lKey])) {
+                $departmentDirectory[$dName]['levels'][$lKey] = [
+                    'level_key'   => $lKey,
+                    'level_label' => $lLabel,
+                    'raw_level'   => $st['level'] ?: 'unassigned',
+                    'total'       => 0,
+                    'present'     => 0,
+                    'submitted'   => 0,
+                    'flagged'     => 0,
+                ];
+            }
+            $isNotCheckedIn = ($st['status'] === 'not_checked_in');
+            $departmentDirectory[$dName]['total_candidates']++;
+            if (!$isNotCheckedIn) $departmentDirectory[$dName]['total_present']++;
+            if ($st['status'] === 'checked_in') $departmentDirectory[$dName]['checked_in']++;
+            if ($st['status'] === 'submitted')  $departmentDirectory[$dName]['submitted']++;
+            if ($st['status'] === 'flagged')    $departmentDirectory[$dName]['flagged']++;
+            if ($isNotCheckedIn)                $departmentDirectory[$dName]['yet_to_appear']++;
+
+            $departmentDirectory[$dName]['levels'][$lKey]['total']++;
+            if (!$isNotCheckedIn) $departmentDirectory[$dName]['levels'][$lKey]['present']++;
+            if ($st['status'] === 'submitted') $departmentDirectory[$dName]['levels'][$lKey]['submitted']++;
+            if ($st['status'] === 'flagged')   $departmentDirectory[$dName]['levels'][$lKey]['flagged']++;
+        }
+
+        foreach ($departmentDirectory as &$dirRow) {
+            $dirRow['assessments_count'] = count($dirRow['assessment_codes']);
+            if ($dirRow['total_present'] > 0) {
+                $dirRow['submit_rate'] = (int) round(($dirRow['submitted'] / $dirRow['total_present']) * 100);
+            }
+            if ($dirRow['total_candidates'] > 0) {
+                $dirRow['present_rate'] = (int) round(($dirRow['total_present'] / $dirRow['total_candidates']) * 100);
+            }
+            $dirRow['needs_attention'] = ($dirRow['flagged'] > 0) || ($dirRow['checked_in'] > 0 && $dirRow['submitted'] < $dirRow['total_present']);
+            uksort($dirRow['levels'], function ($a, $b) {
+                if ($a === 'UNASSIGNED') return 1;
+                if ($b === 'UNASSIGNED') return -1;
+                return ((int) preg_replace('/[^0-9]/', '', $a)) <=> ((int) preg_replace('/[^0-9]/', '', $b));
+            });
+        }
+        unset($dirRow);
+        uksort($departmentDirectory, function ($a, $b) {
+            if ($a === 'Unmapped / External Registry') return 1;
+            if ($b === 'Unmapped / External Registry') return -1;
+            return strcasecmp($a, $b);
+        });
+
+        $departmentLevels = [];
+        if (!empty($filters['department'])) {
+            foreach ($departmentDirectory as $dirName => $dirData) {
+                if (strcasecmp(trim($dirName), trim((string) $filters['department'])) === 0) {
+                    $departmentLevels = array_values($dirData['levels']);
+                    break;
+                }
+            }
         }
 
         // 5. Apply filters
@@ -474,22 +593,239 @@ class AttendanceGroupingService
         }
 
         return [
-            'hierarchy'             => $hierarchy,
-            'overall_summary'       => $overallSummary,
-            'total_students_count'  => $filtered->count(),
+            'hierarchy'               => $hierarchy,
+            'department_directory'    => array_values($departmentDirectory),
+            'department_levels'       => $departmentLevels,
+            'overall_summary'         => $overallSummary,
+            'total_students_count'    => $filtered->count(),
             'total_departments_count' => count($hierarchy),
-            'timetable'             => $timetable,
-            'filters_applied'       => $filters,
+            'timetable'               => $timetable,
+            'filters_applied'         => $filters,
         ];
     }
 
+    public function getAssessmentOverview(int $sessionId, array $filters = []): array
+    {
+        if (!Schema::hasTable('timetables')) {
+            return ['assessments' => [], 'totals' => ['assessments' => 0, 'eligible' => 0, 'present' => 0, 'submitted' => 0, 'entry_scans' => 0, 'exit_scans' => 0, 'duplicate_scans' => 0, 'rejected_scans' => 0]];
+        }
+
+        $hasExaminations = Schema::hasTable('examinations') && Schema::hasColumn('timetables', 'examination_id');
+
+        $query = DB::table('timetables')
+            ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
+            ->when($hasExaminations, fn ($q) => $q->leftJoin('examinations', 'timetables.examination_id', '=', 'examinations.id'))
+            ->where('timetables.status', '!=', 'cancelled')
+            ->when($sessionId, fn ($q) => $q->where('timetables.exam_session_id', $sessionId))
+            ->when($hasExaminations && !empty($filters['examination_id']), fn ($q) => $q->where('timetables.examination_id', (int) $filters['examination_id']))
+            ->when(!empty($filters['department']), function ($q) use ($filters) {
+                $dept = strtolower(trim((string) $filters['department']));
+                $q->whereRaw('LOWER(COALESCE(departments.dept_name, \'\')) = ?', [$dept]);
+            })
+            ->when(!empty($filters['level']), function ($q) use ($filters) {
+                $digits = preg_replace('/[^0-9]/', '', (string) $filters['level']);
+                if ($digits !== '') {
+                    $q->where('timetables.level', 'like', "%{$digits}%");
+                }
+            })
+            ->when(!empty($filters['type']), fn ($q) => $q->where('timetables.assessment_type', $filters['type']))
+            ->when(!empty($filters['q']), function ($q) use ($filters) {
+                $term = '%' . strtolower(trim((string) $filters['q'])) . '%';
+                $q->where(fn ($sub) => $sub
+                    ->whereRaw('LOWER(timetables.course_code) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(timetables.course_title, \'\')) LIKE ?', [$term])
+                    ->orWhereRaw('LOWER(COALESCE(timetables.venue, \'\')) LIKE ?', [$term]));
+            })
+            ->select(
+                'timetables.*',
+                'departments.dept_name',
+                ...($hasExaminations ? ['examinations.title as examination_title', 'examinations.reference_code as examination_reference'] : [])
+            )
+            ->orderBy('timetables.exam_date')
+            ->orderBy('timetables.start_time')
+            ->get();
+
+        $ids = $query->pluck('id')->all();
+        $rosterCounts = !empty($ids) && Schema::hasTable('timetable_students')
+            ? DB::table('timetable_students')->whereIn('timetable_id', $ids)->select('timetable_id', DB::raw('COUNT(*) as cnt'))->groupBy('timetable_id')->pluck('cnt', 'timetable_id')
+            : collect();
+
+        $attByTt = [];
+        if (!empty($ids) && Schema::hasTable('attendance_records')) {
+            $attRows = DB::table('attendance_records')->whereIn('timetable_id', $ids)->select('timetable_id', 'status', DB::raw('COUNT(*) as cnt'))->groupBy('timetable_id', 'status')->get();
+            foreach ($attRows as $r) {
+                $tid = (int) $r->timetable_id;
+                $attByTt[$tid][$r->status] = (int) $r->cnt;
+            }
+        }
+
+        $scansByTt = [];
+        if (!empty($ids) && Schema::hasTable('verification_logs')) {
+            $scanRows = DB::table('verification_logs')
+                ->leftJoin('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
+                ->select(
+                    DB::raw('COALESCE(verification_logs.timetable_id, qr_tokens.timetable_id) as tid'),
+                    'verification_logs.decision',
+                    'verification_logs.scan_classification',
+                    'verification_logs.timestamp'
+                )
+                ->where(function ($q) use ($ids) {
+                    $q->whereIn('verification_logs.timetable_id', $ids)->orWhereIn('qr_tokens.timetable_id', $ids);
+                })
+                ->get();
+
+            foreach ($scanRows as $sr) {
+                $tid = (int) ($sr->tid ?? 0);
+                if (!$tid) continue;
+                if (!isset($scansByTt[$tid])) {
+                    $scansByTt[$tid] = ['entry' => 0, 'exit' => 0, 'duplicate' => 0, 'rejected' => 0, 'last_scan' => null];
+                }
+                $cls = strtolower((string) ($sr->scan_classification ?? ''));
+                if ($sr->decision === 'APPROVED') {
+                    if (in_array($cls, ['departure', 'exit', 'late_exit', 'submission'], true)) {
+                        $scansByTt[$tid]['exit']++;
+                    } else {
+                        $scansByTt[$tid]['entry']++;
+                    }
+                } elseif ($sr->decision === 'DUPLICATE') {
+                    $scansByTt[$tid]['duplicate']++;
+                } elseif ($sr->decision === 'REJECTED') {
+                    $scansByTt[$tid]['rejected']++;
+                }
+                if (!$scansByTt[$tid]['last_scan'] || $sr->timestamp > $scansByTt[$tid]['last_scan']) {
+                    $scansByTt[$tid]['last_scan'] = $sr->timestamp;
+                }
+            }
+        }
+
+        $rows = [];
+        $totals = ['assessments' => 0, 'eligible' => 0, 'present' => 0, 'submitted' => 0, 'entry_scans' => 0, 'exit_scans' => 0, 'duplicate_scans' => 0, 'rejected_scans' => 0];
+        $hasRegCol = Schema::hasColumn('timetables', 'register_status');
+
+        foreach ($query as $tt) {
+            $tid = (int) $tt->id;
+            $eligible = (int) ($rosterCounts[$tid] ?? 0);
+            $cIn = (int) ($attByTt[$tid]['checked_in'] ?? 0);
+            $sub = (int) ($attByTt[$tid]['submitted'] ?? 0);
+            $flg = (int) ($attByTt[$tid]['flagged'] ?? 0);
+            $present = $cIn + $sub + $flg;
+            $abs = max(0, $eligible - $present);
+            $sc = $scansByTt[$tid] ?? ['entry' => 0, 'exit' => 0, 'duplicate' => 0, 'rejected' => 0, 'last_scan' => null];
+
+            $rows[] = [
+                'id'                    => $tid,
+                'examination_id'        => $tt->examination_id ?? null,
+                'examination_title'     => $tt->examination_title ?? null,
+                'examination_reference' => $tt->examination_reference ?? null,
+                'course_code'           => $tt->course_code,
+                'course_title'     => $tt->course_title,
+                'assessment_type'  => AssessmentTimeService::normalizeType($tt->assessment_type ?? null),
+                'department'       => $tt->dept_name ?: 'General',
+                'level'            => $tt->level ?: '—',
+                'exam_date'        => $tt->exam_date,
+                'start_time'       => $tt->start_time,
+                'end_time'         => $tt->end_time,
+                'venue'            => $tt->venue ?: 'TBA',
+                'register_status'  => $hasRegCol ? ($tt->register_status ?? 'incomplete') : ($eligible > 0 ? 'confirmed' : 'incomplete'),
+                'eligible'         => $eligible,
+                'present'          => $present,
+                'checked_in'       => $cIn,
+                'submitted'        => $sub,
+                'flagged'          => $flg,
+                'yet_to_appear'    => $abs,
+                'entry_scans'      => $sc['entry'],
+                'exit_scans'       => $sc['exit'],
+                'duplicate_scans'  => $sc['duplicate'],
+                'rejected_scans'   => $sc['rejected'],
+                'last_scan_at'     => $sc['last_scan'],
+            ];
+
+            $totals['assessments']++;
+            $totals['eligible'] += $eligible;
+            $totals['present'] += $present;
+            $totals['submitted'] += $sub;
+            $totals['entry_scans'] += $sc['entry'];
+            $totals['exit_scans'] += $sc['exit'];
+            $totals['duplicate_scans'] += $sc['duplicate'];
+            $totals['rejected_scans'] += $sc['rejected'];
+        }
+
+        return ['assessments' => $rows, 'totals' => $totals];
+    }
+
     /**
-     * Build the Department -> Level -> Students verification logs hierarchy.
+     * Summarize parent examinations with explicitly separated unique_students vs total_course_registrations.
+     */
+    public function getExaminationOverview(int $sessionId, array $filters = []): array
+    {
+        if (!Schema::hasTable('examinations') || !Schema::hasColumn('timetables', 'examination_id')) {
+            return [];
+        }
+
+        $examinations = DB::table('examinations')
+            ->when($sessionId, fn ($q) => $q->where('exam_session_id', $sessionId))
+            ->when(!empty($filters['type']), fn ($q) => $q->where('assessment_type', $filters['type']))
+            ->orderByDesc('id')
+            ->get();
+
+        if ($examinations->isEmpty()) {
+            return [];
+        }
+
+        $assessmentData = $this->getAssessmentOverview($sessionId, array_diff_key($filters, ['examination_id' => true]));
+        $byExamId = collect($assessmentData['assessments'] ?? [])
+            ->filter(fn ($a) => !empty($a['examination_id']))
+            ->groupBy('examination_id');
+
+        $out = [];
+        foreach ($examinations as $ex) {
+            $courses = $byExamId->get($ex->id, collect());
+            $cIds = $courses->pluck('id')->all();
+
+            $uniqueStudents = !empty($cIds) && Schema::hasTable('timetable_students')
+                ? DB::table('timetable_students')->whereIn('timetable_id', $cIds)->distinct()->count('matric_no')
+                : 0;
+
+            $uniquePresent = !empty($cIds) && Schema::hasTable('attendance_records')
+                ? DB::table('attendance_records')
+                    ->whereIn('timetable_id', $cIds)
+                    ->whereIn('status', ['checked_in', 'submitted', 'flagged'])
+                    ->distinct()
+                    ->count('matric_no')
+                : 0;
+
+            $out[] = [
+                'id'                         => (int) $ex->id,
+                'reference_code'             => $ex->reference_code,
+                'title'                      => $ex->title,
+                'assessment_type'            => $ex->assessment_type,
+                'courses_count'              => $courses->count(),
+                'confirmed_courses'          => $courses->where('register_status', 'confirmed')->count(),
+                'unique_students'            => $uniqueStudents,
+                'total_course_registrations' => $courses->sum('eligible'),
+                'unique_present'             => $uniquePresent,
+                'total_course_attendances'   => $courses->sum('present'),
+                'submitted'                  => $courses->sum('submitted'),
+                'entry_scans'                => $courses->sum('entry_scans'),
+                'exit_scans'                 => $courses->sum('exit_scans'),
+                'duplicate_scans'            => $courses->sum('duplicate_scans'),
+                'rejected_scans'             => $courses->sum('rejected_scans'),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Build the Department -> Level -> (Assessment &) Students verification logs hierarchy.
      * Multiple scans belonging to the same student are grouped under that student.
      *
      * @param array{
      *     q?: string|null,
      *     decision?: string|null,
+     *     outcome_type?: string|null,
+     *     timetable_id?: int|string|null,
+     *     session_id?: int|string|null,
      *     examiner_id?: int|string|null,
      *     date_from?: string|null,
      *     date_to?: string|null,
@@ -506,6 +842,8 @@ class AttendanceGroupingService
                 'overall_summary' => [
                     'total_scans'     => 0,
                     'approved_scans'  => 0,
+                    'entry_scans'     => 0,
+                    'exit_scans'      => 0,
                     'rejected_scans'  => 0,
                     'repeated_scans'  => 0,
                     'total_students'  => 0,
@@ -518,21 +856,57 @@ class AttendanceGroupingService
         $query = DB::table('verification_logs')
             ->leftJoin('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
             ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
-            ->leftJoin('timetables', 'verification_logs.timetable_id', '=', 'timetables.id')
+            ->leftJoin('timetables as vl_tt', 'verification_logs.timetable_id', '=', 'vl_tt.id')
+            ->leftJoin('timetables as qt_tt', 'qr_tokens.timetable_id', '=', 'qt_tt.id')
+            ->leftJoin('departments as tt_dept', function ($j) {
+                $j->on('tt_dept.dept_id', '=', DB::raw('COALESCE(vl_tt.department_id, qt_tt.department_id)'));
+            })
             ->select(
                 'verification_logs.*',
                 'qr_tokens.student_id as matric_no',
                 'examiners.full_name as examiner_name',
                 'examiners.username as examiner_username',
-                'timetables.course_code',
-                'timetables.course_title'
+                DB::raw('COALESCE(verification_logs.timetable_id, qr_tokens.timetable_id) as resolved_timetable_id'),
+                DB::raw('COALESCE(vl_tt.course_code, qt_tt.course_code) as course_code'),
+                DB::raw('COALESCE(vl_tt.course_title, qt_tt.course_title) as course_title'),
+                DB::raw('COALESCE(vl_tt.venue, qt_tt.venue) as venue'),
+                DB::raw('COALESCE(vl_tt.assessment_type, qt_tt.assessment_type) as assessment_type'),
+                DB::raw('COALESCE(vl_tt.exam_date, qt_tt.exam_date) as exam_date'),
+                DB::raw('COALESCE(vl_tt.level, qt_tt.level) as timetable_level'),
+                DB::raw('COALESCE(vl_tt.exam_session_id, qt_tt.exam_session_id) as resolved_session_id'),
+                'tt_dept.dept_name as timetable_dept_name'
             )
             ->orderByDesc('verification_logs.timestamp');
+
+        if (!empty($filters['session_id'])) {
+            $sid = (int) $filters['session_id'];
+            $query->where(fn ($q) => $q->where('vl_tt.exam_session_id', $sid)->orWhere('qt_tt.exam_session_id', $sid));
+        }
+
+        if (!empty($filters['timetable_id'])) {
+            $tid = (int) $filters['timetable_id'];
+            $query->where(fn ($q) => $q->where('verification_logs.timetable_id', $tid)->orWhere('qr_tokens.timetable_id', $tid));
+        }
 
         if (!empty($filters['decision'])) {
             $dec = strtoupper(trim((string) $filters['decision']));
             if (in_array($dec, ['APPROVED', 'REJECTED', 'DUPLICATE'], true)) {
                 $query->where('verification_logs.decision', $dec);
+            }
+        }
+
+        if (!empty($filters['outcome_type'])) {
+            $ot = strtolower(trim((string) $filters['outcome_type']));
+            if ($ot === 'entry') {
+                $query->where('verification_logs.decision', 'APPROVED')
+                    ->whereNotIn(DB::raw("LOWER(COALESCE(verification_logs.scan_classification, ''))"), ['departure', 'exit', 'late_exit', 'submission']);
+            } elseif ($ot === 'exit') {
+                $query->where('verification_logs.decision', 'APPROVED')
+                    ->whereIn(DB::raw("LOWER(COALESCE(verification_logs.scan_classification, ''))"), ['departure', 'exit', 'late_exit', 'submission']);
+            } elseif ($ot === 'duplicate') {
+                $query->where('verification_logs.decision', 'DUPLICATE');
+            } elseif ($ot === 'rejected') {
+                $query->where('verification_logs.decision', 'REJECTED');
             }
         }
 
@@ -566,12 +940,18 @@ class AttendanceGroupingService
                     'scans'           => [],
                     'total_scans'     => 0,
                     'approved_count'  => 0,
+                    'entry_count'     => 0,
+                    'exit_count'      => 0,
                     'rejected_count'  => 0,
                     'repeated_count'  => 0,
                     'latest_scan'     => null,
+                    'fallback_dept'   => $log->timetable_dept_name ?? null,
+                    'fallback_level'  => $log->timetable_level ?? null,
                 ];
             }
 
+            $cls = strtolower((string) ($log->scan_classification ?? 'regular'));
+            $isExit = ($log->decision === 'APPROVED') && in_array($cls, ['departure', 'exit', 'late_exit', 'submission'], true);
             $scanItem = [
                 'log_id'              => $log->log_id,
                 'decision'            => $log->decision,
@@ -580,10 +960,13 @@ class AttendanceGroupingService
                 'ip_address'          => $log->ip_address,
                 'rejection_reason'    => $log->rejection_reason,
                 'scan_classification' => $log->scan_classification ?? 'regular',
+                'scan_direction'      => $isExit ? 'Exit / Departure' : ($log->decision === 'APPROVED' ? 'Entry Verification' : ucfirst(strtolower((string) $log->decision))),
                 'examiner_name'       => $log->examiner_name ?? $log->examiner_username ?? 'Unknown',
                 'course_code'         => $log->course_code,
                 'course_title'        => $log->course_title,
-                'timetable_id'        => $log->timetable_id,
+                'venue'               => $log->venue ?? null,
+                'assessment_type'     => $log->assessment_type ?? null,
+                'timetable_id'        => $log->resolved_timetable_id ?? $log->timetable_id,
             ];
 
             $studentsMap[$norm]['scans'][] = $scanItem;
@@ -591,6 +974,11 @@ class AttendanceGroupingService
 
             if ($log->decision === 'APPROVED') {
                 $studentsMap[$norm]['approved_count']++;
+                if ($isExit) {
+                    $studentsMap[$norm]['exit_count']++;
+                } else {
+                    $studentsMap[$norm]['entry_count']++;
+                }
             } elseif ($log->decision === 'REJECTED') {
                 $studentsMap[$norm]['rejected_count']++;
             } elseif ($log->decision === 'DUPLICATE') {
@@ -654,17 +1042,19 @@ class AttendanceGroupingService
                 $item['level_label']          = $levelLabel;
                 $item['is_registry_verified'] = true;
             } else {
+                $fbDept = trim((string) ($item['fallback_dept'] ?? ''));
+                $fbLvl  = preg_replace('/[^0-9]/', '', (string) ($item['fallback_level'] ?? ''));
                 $item['full_name']            = $portal->full_name ?? (str_starts_with($norm, 'UNKNOWN_') ? 'Unresolved Pass Scan' : "Unregistered Student ({$norm})");
-                $item['department']           = 'Unmapped / External Registry';
+                $item['department']           = $fbDept !== '' ? $fbDept : 'Unmapped / External Registry';
                 $item['department_code']      = null;
                 $item['faculty']              = null;
-                $item['level']                = null;
-                $item['level_key']            = 'UNASSIGNED';
-                $item['level_label']          = 'Unassigned Level';
+                $item['level']                = $fbLvl !== '' ? $fbLvl : null;
+                $item['level_key']            = $fbLvl !== '' ? ($fbLvl . 'L') : 'UNASSIGNED';
+                $item['level_label']          = $fbLvl !== '' ? ($fbLvl . ' Level') : 'Unassigned Level';
                 $item['is_registry_verified'] = false;
             }
 
-            $item['profile_photo_path'] = $portal->profile_photo_path ?? $portal->photo_path ?? null;
+            $item['profile_photo_path'] = $portal->profile_photo_path ?? null;
 
             $enriched[] = $item;
         }
@@ -675,7 +1065,8 @@ class AttendanceGroupingService
                 $q = strtolower(trim((string) $filters['q']));
                 $nameMatch = str_contains(strtolower($st['full_name'] ?? ''), $q);
                 $matricMatch = str_contains(strtolower($st['matric_no'] ?? ''), $q);
-                if (!$nameMatch && !$matricMatch) {
+                $scanMatch = collect($st['scans'] ?? [])->contains(fn ($s) => str_contains(strtolower(($s['course_code'] ?? '') . ' ' . ($s['examiner_name'] ?? '')), $q));
+                if (!$nameMatch && !$matricMatch && !$scanMatch) {
                     return false;
                 }
             }
@@ -705,11 +1096,13 @@ class AttendanceGroupingService
             return true;
         })->values();
 
-        // 5. Assemble hierarchy: Department -> Level -> Students
+        // 5. Assemble hierarchy: Department -> Level -> Assessment & Students
         $hierarchy = [];
         $overallSummary = [
             'total_scans'    => 0,
             'approved_scans' => 0,
+            'entry_scans'    => 0,
+            'exit_scans'     => 0,
             'rejected_scans' => 0,
             'repeated_scans' => 0,
             'total_students' => $filtered->count(),
@@ -729,6 +1122,8 @@ class AttendanceGroupingService
                         'total_students' => 0,
                         'total_scans'    => 0,
                         'approved_scans' => 0,
+                        'entry_scans'    => 0,
+                        'exit_scans'     => 0,
                         'rejected_scans' => 0,
                         'repeated_scans' => 0,
                     ],
@@ -745,35 +1140,107 @@ class AttendanceGroupingService
                         'total_students' => 0,
                         'total_scans'    => 0,
                         'approved_scans' => 0,
+                        'entry_scans'    => 0,
+                        'exit_scans'     => 0,
                         'rejected_scans' => 0,
                         'repeated_scans' => 0,
                     ],
-                    'students' => [],
+                    'assessments' => [],
+                    'students'    => [],
                 ];
             }
 
             $hierarchy[$deptName]['levels'][$levelKey]['students'][] = $st;
 
+            // Group this student's scans by Assessment inside Level -> Assessment -> Student -> Scans
+            $byAssess = [];
+            foreach ($st['scans'] as $sc) {
+                $aKey = !empty($sc['timetable_id'])
+                    ? 'TT_' . $sc['timetable_id']
+                    : (!empty($sc['course_code']) ? 'CC_' . $sc['course_code'] : 'GENERAL');
+                if (!isset($byAssess[$aKey])) {
+                    $byAssess[$aKey] = [
+                        'timetable_id'    => $sc['timetable_id'] ?? null,
+                        'course_code'     => $sc['course_code'] ?: 'UNASSIGNED',
+                        'course_title'    => $sc['course_title'] ?: 'General / Unassigned Pass Scan',
+                        'venue'           => $sc['venue'] ?? null,
+                        'assessment_type' => $sc['assessment_type'] ?? null,
+                        'scans'           => [],
+                        'approved'        => 0,
+                        'entry'           => 0,
+                        'exit'            => 0,
+                        'repeated'        => 0,
+                        'rejected'        => 0,
+                    ];
+                }
+                $byAssess[$aKey]['scans'][] = $sc;
+                if ($sc['decision'] === 'APPROVED') {
+                    $byAssess[$aKey]['approved']++;
+                    if (str_contains((string) ($sc['scan_direction'] ?? ''), 'Exit')) {
+                        $byAssess[$aKey]['exit']++;
+                    } else {
+                        $byAssess[$aKey]['entry']++;
+                    }
+                } elseif ($sc['decision'] === 'DUPLICATE') {
+                    $byAssess[$aKey]['repeated']++;
+                } elseif ($sc['decision'] === 'REJECTED') {
+                    $byAssess[$aKey]['rejected']++;
+                }
+            }
+
+            foreach ($byAssess as $aKey => $aBucket) {
+                if (!isset($hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey])) {
+                    $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey] = [
+                        'assessment_key'  => $aKey,
+                        'timetable_id'    => $aBucket['timetable_id'],
+                        'course_code'     => $aBucket['course_code'],
+                        'course_title'    => $aBucket['course_title'],
+                        'venue'           => $aBucket['venue'],
+                        'assessment_type' => $aBucket['assessment_type'],
+                        'summary'         => ['students' => 0, 'scans' => 0, 'entry' => 0, 'exit' => 0, 'repeated' => 0, 'rejected' => 0],
+                        'students'        => [],
+                    ];
+                }
+                $stForAssess = $st;
+                $stForAssess['scans'] = $aBucket['scans'];
+                $stForAssess['total_scans'] = count($aBucket['scans']);
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['students'][] = $stForAssess;
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['summary']['students']++;
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['summary']['scans'] += count($aBucket['scans']);
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['summary']['entry'] += $aBucket['entry'];
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['summary']['exit'] += $aBucket['exit'];
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['summary']['repeated'] += $aBucket['repeated'];
+                $hierarchy[$deptName]['levels'][$levelKey]['assessments'][$aKey]['summary']['rejected'] += $aBucket['rejected'];
+            }
+
             // Stats
             $scansCount = $st['total_scans'];
             $appCount   = $st['approved_count'];
+            $entCount   = $st['entry_count'] ?? 0;
+            $extCount   = $st['exit_count'] ?? 0;
             $rejCount   = $st['rejected_count'];
             $repCount   = $st['repeated_count'];
 
             $hierarchy[$deptName]['levels'][$levelKey]['summary']['total_students']++;
             $hierarchy[$deptName]['levels'][$levelKey]['summary']['total_scans']    += $scansCount;
             $hierarchy[$deptName]['levels'][$levelKey]['summary']['approved_scans'] += $appCount;
+            $hierarchy[$deptName]['levels'][$levelKey]['summary']['entry_scans']    += $entCount;
+            $hierarchy[$deptName]['levels'][$levelKey]['summary']['exit_scans']     += $extCount;
             $hierarchy[$deptName]['levels'][$levelKey]['summary']['rejected_scans'] += $rejCount;
             $hierarchy[$deptName]['levels'][$levelKey]['summary']['repeated_scans'] += $repCount;
 
             $hierarchy[$deptName]['summary']['total_students']++;
             $hierarchy[$deptName]['summary']['total_scans']    += $scansCount;
             $hierarchy[$deptName]['summary']['approved_scans'] += $appCount;
+            $hierarchy[$deptName]['summary']['entry_scans']    += $entCount;
+            $hierarchy[$deptName]['summary']['exit_scans']     += $extCount;
             $hierarchy[$deptName]['summary']['rejected_scans'] += $rejCount;
             $hierarchy[$deptName]['summary']['repeated_scans'] += $repCount;
 
             $overallSummary['total_scans']    += $scansCount;
             $overallSummary['approved_scans'] += $appCount;
+            $overallSummary['entry_scans']    += $entCount;
+            $overallSummary['exit_scans']     += $extCount;
             $overallSummary['rejected_scans'] += $rejCount;
             $overallSummary['repeated_scans'] += $repCount;
         }

@@ -46,11 +46,16 @@
 
 <div class="admin-page-head">
     <div>
-        <div class="cx-eyebrow">Verification Detail</div>
+        <div class="cx-eyebrow">Attendance &amp; Verification &middot; Trace Detail</div>
         <h1>Scan #{{ $scan->log_id }}</h1>
-        <p>Compact trace view for the scan result, resolved student identity, exam pass state, and previous verification activity.</p>
+        <p>Individual verification event record, assessment context, examiner attribution, and scan outcome.</p>
     </div>
-    <a class="admin-action ghost" href="{{ route('admin.scan-logs', ['highlight' => $scan->log_id]) }}">Back to Logs</a>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="admin-action ghost" href="{{ route('admin.attendance', ['tab' => 'verification', 'highlight' => $scan->log_id]) }}">&larr; Attendance &amp; Verification</a>
+        @if(!empty($scan->matric_no))
+            <a class="admin-action ghost" href="{{ route('admin.students.show', ['student' => $scan->matric_no, 'from' => 'attendance', 'tab' => 'verification']) }}">Student Activity</a>
+        @endif
+    </div>
 </div>
 
 <div class="scan-case">
@@ -99,10 +104,24 @@
         <section class="scan-panel">
             <h2>Scan Details</h2>
             <div class="scan-panel-body">
+                @php
+                    $cls = strtolower((string) ($scan->scan_classification ?? 'regular'));
+                    $scanDir = ($scan->decision === 'APPROVED' && in_array($cls, ['departure', 'exit', 'late_exit', 'submission'], true))
+                        ? 'Exit / Departure Verification'
+                        : ($scan->decision === 'APPROVED' ? 'Entrance Verification' : ucfirst(str_replace('_', ' ', $cls)));
+                @endphp
                 <div class="scan-row"><span class="admin-label">Timestamp</span><span class="admin-value mono">{{ $scan->timestamp ?? 'Not available' }}</span></div>
+                <div class="scan-row"><span class="admin-label">Assessment</span><span class="admin-value">{{ !empty($scan->course_code) ? ($scan->course_code . ' · ' . ($scan->course_title ?: 'Course')) : 'General / Unlinked' }}</span></div>
+                @if(!empty($scan->venue))
+                    <div class="scan-row"><span class="admin-label">Venue / Hall</span><span class="admin-value">{{ $scan->venue }}</span></div>
+                @endif
+                <div class="scan-row"><span class="admin-label">Scan Classification</span><span class="admin-value">{{ $scanDir }}</span></div>
                 <div class="scan-row"><span class="admin-label">Examiner</span><span class="admin-value">{{ $scan->examiner_name ?? $scan->examiner_username ?? 'Not available' }}</span></div>
                 <div class="scan-row"><span class="admin-label">Decision</span><span class="admin-value"><span class="admin-status {{ $decisionClass }}">{{ $scan->decision === 'DUPLICATE' ? 'REPEATED' : $scan->decision }}</span></span></div>
                 <div class="scan-row"><span class="admin-label">Review Status</span><span class="admin-value">{{ $scan->decision === 'DUPLICATE' ? 'Repeated scan needs review' : 'Recorded' }}</span></div>
+                @if(!empty($scan->rejection_reason))
+                    <div class="scan-row"><span class="admin-label">Rejection / Failure Reason</span><span class="admin-value" style="color:var(--red);font-weight:700">{{ str_replace('_', ' ', ucfirst((string) $scan->rejection_reason)) }}</span></div>
+                @endif
             </div>
         </section>
 

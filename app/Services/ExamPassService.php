@@ -330,22 +330,7 @@ class ExamPassService
 
     private function examRequiresPayment(object $exam): bool
     {
-        // Tests and make-ups never require payment regardless of per-row overrides or global settings
-        $type = $exam->assessment_type ?? 'exam';
-        if ($type === 'test' || $type === 'makeup') {
-            return false;
-        }
-
-        // Per-row override takes precedence for exams when the feature is enabled
-        if (
-            $this->settingBoolean('allow_payment_not_required_exams', true)
-            && Schema::hasColumn('timetables', 'payment_required')
-            && $exam->payment_required !== null
-        ) {
-            return (bool) $exam->payment_required;
-        }
-
-        return $this->settingBoolean('default_exam_payment_required', true);
+        return AssessmentTimeService::requiresPayment($exam);
     }
 
     /**
