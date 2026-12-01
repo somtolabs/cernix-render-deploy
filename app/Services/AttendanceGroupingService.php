@@ -43,11 +43,19 @@ class AttendanceGroupingService
         $studentMap = []; // keyed by normalized matric
         $rosterMatricSet = [];
 
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+        $selectedTtStatus = $timetable ? $timeService->getStatus($timetable, $lagosNow) : null;
+
         // If specific timetable is selected, load confirmed roster candidates
         if ($timetableId && Schema::hasTable('timetable_students')) {
             $rosterRows = DB::table('timetable_students')
                 ->where('timetable_id', $timetableId)
                 ->get();
+
+            $defaultAbsentLabel = ($selectedTtStatus && $selectedTtStatus->hasElapsed())
+                ? 'Not Checked In'
+                : 'Yet to Appear';
 
             foreach ($rosterRows as $rRow) {
                 $norm = $this->matricService->normalize((string) $rRow->matric_no);
@@ -65,7 +73,7 @@ class AttendanceGroupingService
                     'candidate_type'      => $rRow->candidate_type ?? 'regular',
                     'attendance_id'       => null,
                     'status'              => 'not_checked_in', // default for roster candidate
-                    'status_label'        => 'Yet to Appear',
+                    'status_label'        => $defaultAbsentLabel,
                     'checked_in_at'       => null,
                     'submitted_at'        => null,
                     'checkin_method'      => null,
@@ -78,6 +86,7 @@ class AttendanceGroupingService
                     'exam_date'           => $timetable->exam_date ?? null,
                     'start_time'          => $timetable->start_time ?? null,
                     'venue'               => $timetable->venue ?? null,
+                    'time_status'         => $selectedTtStatus,
                     'scans'               => [],
                     'attendances'         => [],
                 ];
@@ -112,6 +121,8 @@ class AttendanceGroupingService
             'timetables.course_title',
             'timetables.exam_date',
             'timetables.start_time',
+            'timetables.end_time',
+            'timetables.status as timetable_status',
             'timetables.venue',
             'timetables.assessment_type',
             'departments.dept_name'
@@ -121,6 +132,13 @@ class AttendanceGroupingService
             $norm = $this->matricService->normalize((string) $row->matric_no);
             if ($norm === '') continue;
 
+            $rowTs = $selectedTtStatus ?? (! empty($row->exam_date) ? $timeService->getStatus((object) [
+                'exam_date'  => $row->exam_date,
+                'start_time' => $row->start_time,
+                'end_time'   => $row->end_time,
+                'status'     => $row->timetable_status ?? 'scheduled',
+            ], $lagosNow) : null);
+
             $statusKey = match($row->status) {
                 'submitted'  => 'submitted',
                 'flagged'    => 'flagged',
@@ -128,12 +146,14 @@ class AttendanceGroupingService
                 default      => 'checked_in',
             };
 
-            $statusLabel = match($statusKey) {
-                'submitted'  => 'Submitted',
-                'flagged'    => 'Flagged',
-                'checked_in' => 'Checked In',
-                default      => 'Checked In',
-            };
+            $statusLabel = ($rowTs && $rowTs->hasElapsed())
+                ? $rowTs->attendanceStatusLabel($statusKey, ($row->checkin_method ?? '') === 'assisted')
+                : match($statusKey) {
+                    'submitted'  => 'Submitted',
+                    'flagged'    => 'Flagged',
+                    'checked_in' => 'Checked In',
+                    default      => 'Checked In',
+                };
 
             $attItem = [
                 'id'                  => $row->id,
@@ -701,6 +721,8 @@ class AttendanceGroupingService
         $rows = [];
         $totals = ['assessments' => 0, 'eligible' => 0, 'present' => 0, 'submitted' => 0, 'entry_scans' => 0, 'exit_scans' => 0, 'duplicate_scans' => 0, 'rejected_scans' => 0];
         $hasRegCol = Schema::hasColumn('timetables', 'register_status');
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
 
         foreach ($query as $tt) {
             $tid = (int) $tt->id;
@@ -711,6 +733,7 @@ class AttendanceGroupingService
             $present = $cIn + $sub + $flg;
             $abs = max(0, $eligible - $present);
             $sc = $scansByTt[$tid] ?? ['entry' => 0, 'exit' => 0, 'duplicate' => 0, 'rejected' => 0, 'last_scan' => null];
+            $ttStatus = $timeService->getStatus($tt, $lagosNow);
 
             $rows[] = [
                 'id'                    => $tid,
@@ -738,6 +761,10 @@ class AttendanceGroupingService
                 'duplicate_scans'  => $sc['duplicate'],
                 'rejected_scans'   => $sc['rejected'],
                 'last_scan_at'     => $sc['last_scan'],
+                'time_status'      => $ttStatus,
+                'temporal_tier'    => $ttStatus->temporal_tier,
+                'tier_label'       => $ttStatus->tier_label,
+                'has_elapsed'      => $ttStatus->hasElapsed(),
             ];
 
             $totals['assessments']++;

@@ -136,9 +136,32 @@
 </style>
 
 @if($visibleTimetable->count())
-    @php $currentExamHeading = null; @endphp
-    <div class="tt-ledger" role="list">
-        @foreach($visibleTimetable as $exam)
+    @php
+        $stuGroups = isset($limit)
+            ? [['title' => null, 'items' => $visibleTimetable, 'collapsible' => false]]
+            : [
+                ['title' => 'Current & Upcoming Assessments', 'items' => $visibleTimetable->filter(fn ($e) => $e->time_status?->isActiveOrUpcoming() ?? true)->values(), 'collapsible' => false],
+                ['title' => 'Recently Completed', 'items' => $visibleTimetable->filter(fn ($e) => $e->time_status?->isRecentlyCompleted() ?? false)->values(), 'collapsible' => false],
+                ['title' => 'Previous / Historical Assessments', 'items' => $visibleTimetable->filter(fn ($e) => ($e->time_status?->isOldHistorical() ?? false) || ($e->time_status?->isCancelled() ?? false))->values(), 'collapsible' => true],
+            ];
+    @endphp
+    @foreach($stuGroups as $sg)
+        @if($sg['items']->isEmpty()) @continue @endif
+        @if($sg['collapsible'])
+            <details style="margin-top:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px">
+                <summary style="font-size:12.5px;font-weight:800;color:var(--ink-2);cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
+                    <span>{{ $sg['title'] }} ({{ $sg['items']->count() }})</span>
+                    <span style="font-size:11px;color:var(--ink-3);font-weight:600">Show / Hide</span>
+                </summary>
+                <div class="tt-ledger" role="list" style="margin-top:10px">
+        @else
+            @if($sg['title'])
+                <h2 style="font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin:14px 0 8px">{{ $sg['title'] }} ({{ $sg['items']->count() }})</h2>
+            @endif
+            <div class="tt-ledger" role="list">
+        @endif
+        @php $currentExamHeading = null; @endphp
+        @foreach($sg['items'] as $exam)
             @php
                 $examGrpTitle = !empty($exam->examination_title)
                     ? ($exam->examination_title . (!empty($exam->examination_reference) ? ' (' . $exam->examination_reference . ')' : ''))
@@ -164,7 +187,8 @@
                 $attRecord  = $pass?->attendance_record ?? null;
                 $durationLbl= $pass?->duration_label ?? null;
 
-                $needsPayment = $paymentReq && ! $hasPaymentList;
+                $needsPayment = $paymentReq && ! ($pass?->payment_cleared ?? ($hasPaymentList || ! empty($pass?->has_shared_exam_rrr)));
+                $timeAllowedList = (bool) ($pass?->pass_time_allowed ?? true);
                 $blockedReason = null;
                 if (! $canAccessQrList) {
                     $blockedReason = match ($photoStatusForList) {
@@ -175,6 +199,8 @@
                     };
                 } elseif (! $hasQr && ! empty($exam->register_incomplete)) {
                     $blockedReason = 'Assessment register has not been confirmed by the examination office yet. Pass generation unlocks once confirmed.';
+                } elseif (! $hasQr && ! $timeAllowedList) {
+                    $blockedReason = $pass?->pass_time_block_reason ?? 'QR pass generation is closed for this schedule window.';
                 } elseif (! $hasQr && $needsPayment) {
                     $blockedReason = 'Session payment confirmation is required before pass generation.';
                 }
@@ -204,16 +230,27 @@
                     </div>
 
                     <div class="tt-meta">
-                        <span>{{ \Illuminate\Support\Carbon::parse($exam->exam_date)->format('D, d M Y') }}</span>
+                        <span>{{ \Illuminate\Support\Carbon::parse($exam->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('D, d M Y') }}</span>
                         <span class="tt-meta-dot">{{ substr($exam->start_time, 0, 5) }}{{ $exam->end_time ? ' – ' . substr($exam->end_time, 0, 5) : '' }}@if($durationLbl) ({{ $durationLbl }})@endif</span>
                         <span class="tt-meta-dot">{{ $exam->venue ?: 'Venue TBA' }}</span>
-                        @if(in_array($statusLabel, ['Today', 'Cancelled', 'Missed'], true))
-                            <span class="tt-meta-dot" style="font-weight:700;color:{{ $statusLabel === 'Cancelled' ? 'var(--red)' : ($statusLabel === 'Today' ? 'var(--emerald)' : 'var(--amber)') }}">{{ $statusLabel }}</span>
+                        @php
+                            $tsList = $exam->time_status ?? null;
+                            $timeMsg = $tsList?->relative_label ?? $statusLabel;
+                            $timeColor = match (true) {
+                                $tsList?->isInProgress(), $tsList?->isEarlyScanning() => 'var(--emerald)',
+                                $tsList?->isLateScanning() => 'var(--amber)',
+                                $tsList?->isCancelled() || $tsList?->isInvalidSchedule() => 'var(--red)',
+                                $tsList?->isHistorical() => 'var(--ink-4)',
+                                default => 'var(--navy)',
+                            };
+                        @endphp
+                        @if($timeMsg)
+                            <span class="tt-meta-dot" style="font-weight:700;color:{{ $timeColor }}">{{ $timeMsg }}</span>
                         @endif
                         @if($attRecord && ($attRecord->status ?? '') === 'submitted')
                             <span class="tt-att-inline emerald tt-meta-dot">Submitted</span>
                         @elseif($attRecord && ($attRecord->status ?? '') === 'checked_in')
-                            <span class="tt-att-inline amber tt-meta-dot">Checked In</span>
+                            <span class="tt-att-inline amber tt-meta-dot">{{ $tsList?->hasElapsed() ? 'Was Writing (No Exit)' : 'Checked In' }}</span>
                         @endif
                     </div>
 
@@ -232,18 +269,22 @@
                     <a class="btn btn-ghost" href="{{ route('student.assessments.show', ['timetable' => $exam->id]) }}">Details</a>
                     @if($hasQr)
                         <a class="btn btn-primary" href="{{ route('student.exam-access-id.course', ['timetable' => $exam->id]) }}">View Pass</a>
-                    @elseif($canAccessQrList && empty($exam->register_incomplete) && ! $needsPayment)
+                    @elseif($canAccessQrList && empty($exam->register_incomplete) && $timeAllowedList && ! $needsPayment)
                         <form method="POST" action="{{ route('student.pass.quick-generate', ['timetable' => $exam->id]) }}" style="margin:0">
                             @csrf
                             <button type="submit" class="btn btn-primary">Generate Pass</button>
                         </form>
-                    @elseif($canAccessQrList && empty($exam->register_incomplete) && $needsPayment)
+                    @elseif($canAccessQrList && empty($exam->register_incomplete) && $timeAllowedList && $needsPayment)
                         <a class="btn btn-primary" href="{{ route('student.generate-exam-pass') }}">Verify Payment</a>
                     @endif
                 </div>
             </article>
         @endforeach
-    </div>
+        </div>
+        @if($sg['collapsible'])
+            </details>
+        @endif
+    @endforeach
 @else
     <div class="stu-empty">
         <span class="stu-empty-icon" aria-hidden="true">

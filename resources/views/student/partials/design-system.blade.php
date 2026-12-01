@@ -1,5 +1,5 @@
 {{--
-    CERNIX Student Design System
+    SAVES Student Design System
     ─────────────────────────────
     One shared visual language for the whole student-facing flow:
     onboarding → dashboard → profile → assessments → QR pass → notifications.

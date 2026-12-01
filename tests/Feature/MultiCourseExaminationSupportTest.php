@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Services\ExamPassService;
+use App\Services\RegistrationService;
 use App\Services\VerificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -25,6 +27,7 @@ class MultiCourseExaminationSupportTest extends TestCase
     {
         parent::setUp();
         $this->seed();
+        Carbon::setTestNow(Carbon::parse(Carbon::today('Africa/Lagos')->toDateString() . ' 10:00:00', 'Africa/Lagos'));
 
         $this->sessionId = (int) DB::table('exam_sessions')->where('is_active', true)->value('session_id');
         $this->csDeptId = (int) DB::table('departments')->where('dept_name', 'Computer Science')->value('dept_id');
@@ -45,6 +48,12 @@ class MultiCourseExaminationSupportTest extends TestCase
         // Seed official & student accounts for 2 distinct students
         $this->seedVerifiedStudent('220404101', 'Amina Yusuf', '400');
         $this->seedVerifiedStudent('220404102', 'Chidi Okafor', '400');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
     }
 
     private function seedVerifiedStudent(string $matric, string $name, string $level): void
@@ -355,8 +364,8 @@ class MultiCourseExaminationSupportTest extends TestCase
             ->assertSee('2026 First Semester Examination')
             ->assertSee('Expected Candidates')
             ->assertSee('Yet to Verify')
-            ->assertSee('unique students')
-            ->assertSee('course seats');
+            ->assertSee('Unique Students')
+            ->assertSee('Course Seats');
 
         // Examiner Scan History supports Examination / Course / Direction filtering with Entry label
         $this->withSession($examinerSession)->get(route('examiner.scan-history', [
@@ -404,5 +413,135 @@ class MultiCourseExaminationSupportTest extends TestCase
         $this->assertSame(2, $row['courses_count']);
         $this->assertSame(2, $row['unique_students']);
         $this->assertSame(3, $row['total_course_registrations']);
+    }
+
+    public function test_shared_examination_rrr_applies_once_across_papers_while_keeping_qr_passes_course_isolated_and_examiner_scoped(): void
+    {
+        config(['app.cernix_demo_mode' => true]);
+        $today = Carbon::today('Africa/Lagos')->toDateString();
+
+        // Admin configures ONE Examination with shared RRR reference & payment settings
+        $this->withSession($this->adminSession())
+            ->post(route('admin.examinations.store'), [
+                'exam_session_id'       => $this->sessionId,
+                'reference_code'        => 'EXM-SHARED-RRR',
+                'title'                 => '2026 Coordinated Faculty Examination',
+                'assessment_type'       => 'exam',
+                'payment_required'      => '1',
+                'shared_rrr_reference'  => 'TEST-SHARED-2026',
+                'remita_service_type_id'=> 'SVC-EXAM-01',
+                'expected_fee_amount'   => 95000,
+                'default_department_id' => $this->csDeptId,
+                'default_level'         => '400',
+                'default_exam_date'     => $today,
+                'default_start_time'    => '08:00',
+                'default_end_time'      => '18:00',
+                'default_venue'         => 'Faculty Hall A',
+                'default_examiner_id'   => $this->examiner1Id,
+                'courses' => [
+                    ['course_code' => 'CSC411', 'course_title' => 'Systems Security'],
+                    ['course_code' => 'CSC415', 'course_title' => 'Cloud Architecture', 'examiner_id' => $this->examiner2Id, 'venue' => 'Hall B'],
+                ],
+            ])
+            ->assertRedirect();
+
+        $exam = DB::table('examinations')->where('reference_code', 'EXM-SHARED-RRR')->first();
+        $this->assertNotNull($exam);
+        $this->assertSame('TEST-SHARED-2026', $exam->shared_rrr_reference);
+        $this->assertSame('SVC-EXAM-01', $exam->remita_service_type_id);
+        $this->assertEquals(95000.00, (float) $exam->expected_fee_amount);
+
+        $tt411 = DB::table('timetables')->where('examination_id', $exam->id)->where('course_code', 'CSC411')->first();
+        $tt415 = DB::table('timetables')->where('examination_id', $exam->id)->where('course_code', 'CSC415')->first();
+        $this->assertNotNull($tt411);
+        $this->assertNotNull($tt415);
+        $this->assertSame($this->examiner1Id, (int) $tt411->examiner_id);
+        $this->assertSame($this->examiner2Id, (int) $tt415->examiner_id);
+
+        foreach (['220404301' => 'Amina Yusuf', '220404302' => 'Tunde Ade'] as $matric => $name) {
+            DB::table('official_students')->insert([
+                'matric_number' => $matric, 'full_name' => $name,
+                'department' => 'Computer Science', 'faculty' => 'Faculty of Computing',
+                'level' => '400', 'status' => 'active',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            app(RegistrationService::class)->registerStudent([
+                'matric_no' => $matric, 'session_id' => $this->sessionId,
+                'photo_path' => 'demo-passports/student-001.jpg',
+            ]);
+            $selfieKey = "demo-passports/{$matric}-selfie.jpg";
+            DB::table('students')->where('matric_no', $matric)->update([
+                'photo_status' => 'approved', 'profile_photo_path' => $selfieKey,
+            ]);
+            \App\Models\Media::create([
+                'owner_type' => 'student', 'owner_id' => $matric,
+                'purpose' => \App\Models\Media::PURPOSE_VERIFICATION_SELFIE,
+                'disk' => 'local', 'storage_key' => $selfieKey,
+                'mime_type' => 'image/jpeg', 'size_bytes' => 1024, 'status' => 'approved',
+            ]);
+            \Illuminate\Support\Facades\Storage::disk('local')->put($selfieKey, 'stub');
+        }
+
+        // Enrol student 1 into both papers, student 2 into CSC411 only
+        DB::table('timetable_students')->insert([
+            ['timetable_id' => $tt411->id, 'matric_no' => '220404301', 'candidate_type' => 'regular', 'created_at' => now()],
+            ['timetable_id' => $tt415->id, 'matric_no' => '220404301', 'candidate_type' => 'regular', 'created_at' => now()],
+            ['timetable_id' => $tt411->id, 'matric_no' => '220404302', 'candidate_type' => 'regular', 'created_at' => now()],
+        ]);
+        DB::table('timetables')->whereIn('id', [$tt411->id, $tt415->id])->update(['register_status' => 'confirmed']);
+
+        // Student 1 generates QR for CSC411 without entering RRR (inherits shared exam RRR cleanly)
+        $this->withSession(['student_matric_no' => '220404301', 'student_session_id' => $this->sessionId])
+            ->post(route('student.pass.quick-generate', ['timetable' => $tt411->id]))
+            ->assertRedirect(route('student.exam-access-id.course', ['timetable' => $tt411->id]));
+
+        // Payment record links cleanly to examination_id and shared_source_rrr
+        $this->assertDatabaseHas('payment_records', [
+            'student_id'        => '220404301',
+            'examination_id'    => $exam->id,
+            'shared_source_rrr' => 'TEST-SHARED-2026',
+        ]);
+
+        // Student 2 also inherits the same examination shared RRR without hitting duplicate-RRR collision
+        $this->withSession(['student_matric_no' => '220404302', 'student_session_id' => $this->sessionId])
+            ->post(route('student.pass.quick-generate', ['timetable' => $tt411->id]))
+            ->assertRedirect(route('student.exam-access-id.course', ['timetable' => $tt411->id]));
+
+        $this->assertDatabaseHas('payment_records', [
+            'student_id'        => '220404302',
+            'examination_id'    => $exam->id,
+            'shared_source_rrr' => 'TEST-SHARED-2026',
+        ]);
+
+        // Student 1 generates distinct QR pass for CSC415
+        $this->withSession(['student_matric_no' => '220404301', 'student_session_id' => $this->sessionId])
+            ->post(route('student.pass.quick-generate', ['timetable' => $tt415->id]))
+            ->assertRedirect(route('student.exam-access-id.course', ['timetable' => $tt415->id]));
+
+        $tok411 = DB::table('qr_tokens')->where('student_id', '220404301')->where('timetable_id', $tt411->id)->first();
+        $tok415 = DB::table('qr_tokens')->where('student_id', '220404301')->where('timetable_id', $tt415->id)->first();
+        $this->assertNotSame($tok411->token_id, $tok415->token_id);
+
+        // Sharing RRR must NOT make CSC411 QR valid for CSC415!
+        $verifyRes = app(\App\Services\VerificationService::class)->verifyQr([
+            'token_id'          => $tok411->token_id,
+            'encrypted_payload' => $tok411->encrypted_payload,
+            'hmac_signature'    => $tok411->hmac_signature,
+            'session_id'        => $this->sessionId,
+        ], $this->examiner2Id, 'dev', '127.0.0.1', $tt415->id);
+        $this->assertSame('REJECTED', $verifyRes['status']);
+
+        // Examiner 1 cannot see Examiner 2's CSC415 inside Candidate Detail or Metrics!
+        $examiner1Session = [
+            'examiner_id'       => $this->examiner1Id,
+            'examiner_username' => 'examiner1',
+            'examiner_name'     => 'Examiner One',
+            'examiner_role'     => 'examiner',
+        ];
+        $this->withSession($examiner1Session)
+            ->get(route('examiner.students.show', ['matric' => '220404301']))
+            ->assertOk()
+            ->assertSee('CSC411')
+            ->assertDontSee('CSC415');
     }
 }

@@ -279,7 +279,7 @@
         @if(!$editEntry)
             <button type="button" class="tt-btn-primary" id="toggleCreatePanelBtn">{{ $createCta }}</button>
             @if(($hasExaminations ?? false))
-                <button type="button" class="tt-btn-secondary" id="toggleExamCreateBtn">Multi-Course Exam</button>
+                <button type="button" class="tt-btn-secondary" id="toggleExamCreateBtn">New Examination</button>
             @endif
             <button type="button" class="tt-btn-secondary" id="toggleImportPanelBtn">Bulk CSV Import</button>
         @else
@@ -345,7 +345,7 @@
                 <span class="tt-ops-sub">Across confirmed &amp; draft registers</span>
             </div>
             <div class="tt-ops-cell">
-                <span class="tt-ops-label">Live Hall Activity</span>
+                <span class="tt-ops-label">Attendance Tracker</span>
                 <span class="tt-ops-val" style="color:var(--emerald)">{{ $examWorkspaceMetrics['live_checked_in'] ?? 0 }}</span>
                 <span class="tt-ops-sub">{{ $examWorkspaceMetrics['live_submitted'] ?? 0 }} submitted &middot; {{ $examWorkspaceMetrics['live_flagged'] ?? 0 }} flagged</span>
             </div>
@@ -402,32 +402,63 @@
     @include('admin.timetable.partials._bulk-import')
 
     @if(($hasExaminations ?? false) && ($examinations ?? collect())->isNotEmpty())
+        @php
+            $examBuckets = [
+                ['title' => 'Current & Upcoming Examinations', 'items' => $examinations->filter(fn ($g) => in_array($g->temporal_tier ?? 'upcoming', [\App\Services\AssessmentTimeService::TIER_CURRENT, \App\Services\AssessmentTimeService::TIER_UPCOMING], true))->values(), 'collapsible' => false],
+                ['title' => 'Recently Completed Examinations', 'items' => $examinations->filter(fn ($g) => ($g->temporal_tier ?? '') === \App\Services\AssessmentTimeService::TIER_RECENTLY_COMPLETED)->values(), 'collapsible' => false],
+                ['title' => 'Previous / Historical Examinations', 'items' => $examinations->filter(fn ($g) => ($g->temporal_tier ?? '') === \App\Services\AssessmentTimeService::TIER_HISTORICAL)->values(), 'collapsible' => true],
+            ];
+        @endphp
         <section class="admin-section" style="margin-top:4px;margin-bottom:20px">
             <div class="admin-section-head">
                 <h2>Examination Arrangements ({{ $examinations->count() }})</h2>
-                <span>Grouped multi-course or single-sitting examinations &middot; courses retain independent rosters</span>
+                <span>Overall examinations holding shared payment &amp; default settings &middot; papers keep independent rosters and schedules</span>
             </div>
-            <div class="admin-section-body" style="display:grid;gap:10px">
-                @foreach($examinations as $exGrp)
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fff">
-                        <div style="min-width:0;flex:1 1 240px">
-                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                                <span class="mono" style="font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;background:rgba(51,71,95,.09);color:var(--navy)">{{ $exGrp->reference_code }}</span>
-                                <strong style="font-size:14px;color:var(--ink)">{{ $exGrp->title }}</strong>
+            <div class="admin-section-body" style="display:grid;gap:14px">
+                @foreach($examBuckets as $eb)
+                    @if($eb['items']->isEmpty()) @continue @endif
+                    @if($eb['collapsible'])
+                        <details style="border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:10px 14px">
+                            <summary style="font-size:12px;font-weight:800;color:var(--ink-2);cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
+                                <span>{{ $eb['title'] }} ({{ $eb['items']->count() }})</span>
+                                <span style="font-size:11px;color:var(--ink-3);font-weight:600">Show / Hide</span>
+                            </summary>
+                            <div style="display:grid;gap:10px;margin-top:10px">
+                    @else
+                        <div style="display:grid;gap:10px">
+                            <div style="font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3)">{{ $eb['title'] }} ({{ $eb['items']->count() }})</div>
+                    @endif
+                    @foreach($eb['items'] as $exGrp)
+                        @php $isHistEx = in_array($exGrp->temporal_tier ?? '', [\App\Services\AssessmentTimeService::TIER_RECENTLY_COMPLETED, \App\Services\AssessmentTimeService::TIER_HISTORICAL], true); @endphp
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:{{ $isHistEx ? 'var(--bg)' : '#fff' }}">
+                            <div style="min-width:0;flex:1 1 240px">
+                                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                                    <span class="mono" style="font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;background:rgba(51,71,95,.09);color:var(--navy)">{{ $exGrp->reference_code }}</span>
+                                    <strong style="font-size:14px;color:var(--ink)">{{ $exGrp->title }}</strong>
+                                    @if(!empty($exGrp->tier_label))
+                                        <span class="admin-status {{ ($exGrp->temporal_tier ?? '') === 'current' ? 'green' : (($exGrp->temporal_tier ?? '') === 'upcoming' ? 'amber' : 'neutral') }}" style="font-size:10px">{{ $exGrp->tier_label }}</span>
+                                    @endif
+                                </div>
+                                <div style="font-size:12px;color:var(--ink-3);margin-top:4px">
+                                    {{ $exGrp->semester }} {{ $exGrp->academic_year }}
+                                    &middot; <strong>{{ $exGrp->courses_count }}</strong> course paper{{ $exGrp->courses_count === 1 ? '' : 's' }}
+                                    ({{ $exGrp->confirmed_count }} confirmed)
+                                    &middot; <strong>{{ $exGrp->unique_candidates }}</strong> unique student{{ $exGrp->unique_candidates === 1 ? '' : 's' }}
+                                    ({{ $exGrp->total_registrations }} course registration{{ $exGrp->total_registrations === 1 ? '' : 's' }})
+                                </div>
                             </div>
-                            <div style="font-size:12px;color:var(--ink-3);margin-top:4px">
-                                {{ $exGrp->semester }} {{ $exGrp->academic_year }}
-                                &middot; <strong>{{ $exGrp->courses_count }}</strong> course paper{{ $exGrp->courses_count === 1 ? '' : 's' }}
-                                ({{ $exGrp->confirmed_count }} confirmed)
-                                &middot; <strong>{{ $exGrp->unique_candidates }}</strong> unique student{{ $exGrp->unique_candidates === 1 ? '' : 's' }}
-                                ({{ $exGrp->total_registrations }} course registration{{ $exGrp->total_registrations === 1 ? '' : 's' }})
+                            <div style="display:flex;gap:8px;flex-wrap:wrap">
+                                <a class="admin-action ghost" href="{{ route('admin.timetable', array_filter(['type' => $typeFilter, 'examination_id' => $exGrp->id])) }}" style="min-height:32px;padding:0 11px;font-size:11.5px">Filter Courses</a>
+                                <a class="admin-action" href="{{ route('admin.examinations.show', $exGrp->id) }}" style="min-height:32px;padding:0 12px;font-size:11.5px">Manage Examination &rarr;</a>
                             </div>
                         </div>
-                        <div style="display:flex;gap:8px;flex-wrap:wrap">
-                            <a class="admin-action ghost" href="{{ route('admin.timetable', array_filter(['type' => $typeFilter, 'examination_id' => $exGrp->id])) }}" style="min-height:32px;padding:0 11px;font-size:11.5px">Filter Courses</a>
-                            <a class="admin-action" href="{{ route('admin.examinations.show', $exGrp->id) }}" style="min-height:32px;padding:0 12px;font-size:11.5px">Manage Examination &rarr;</a>
+                    @endforeach
+                    @if($eb['collapsible'])
+                            </div>
+                        </details>
+                    @else
                         </div>
-                    </div>
+                    @endif
                 @endforeach
             </div>
         </section>
@@ -503,15 +534,47 @@
                 </form>
             </div>
 
-            <div class="tt-card-grid">
-                @forelse($entries as $entry)
+            @php
+                $entryColl = $entries->getCollection();
+                $ttSections = [
+                    ['title' => 'Current & Active Window', 'items' => $entryColl->filter(fn ($e) => $e->time_status?->isOperational() ?? false)->values(), 'collapsible' => false],
+                    ['title' => 'Upcoming Examinations', 'items' => $entryColl->filter(fn ($e) => ($e->time_status?->isUpcoming() ?? false) || ($e->time_status?->isInvalidSchedule() ?? false))->values(), 'collapsible' => false],
+                    ['title' => 'Recently Completed', 'items' => $entryColl->filter(fn ($e) => $e->time_status?->isRecentlyCompleted() ?? false)->values(), 'collapsible' => false],
+                    ['title' => 'Previous / Historical Examinations', 'items' => $entryColl->filter(fn ($e) => $e->time_status?->isOldHistorical() ?? false)->values(), 'collapsible' => $entryColl->contains(fn ($e) => $e->time_status?->isActiveOrUpcoming() ?? false)],
+                ];
+            @endphp
+
+            @if($entryColl->isEmpty())
+                <div class="admin-empty" style="text-align:center;padding:38px 20px">
+                    <strong>No {{ strtolower($typeHeading) }} scheduled yet</strong>
+                    Use "{{ $createCta }}" above to configure a new assessment, or import a timetable CSV batch.
+                </div>
+            @else
+                @foreach($ttSections as $ttSec)
+                    @if($ttSec['items']->isEmpty()) @continue @endif
+                    @if($ttSec['collapsible'])
+                        <details style="margin-top:16px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:12px 14px">
+                            <summary style="font-size:12.5px;font-weight:800;color:var(--ink-2);cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
+                                <span>{{ $ttSec['title'] }} ({{ $ttSec['items']->count() }})</span>
+                                <span style="font-size:11px;color:var(--ink-3);font-weight:600">Show / Hide</span>
+                            </summary>
+                            <div class="tt-card-grid" style="margin-top:12px">
+                    @else
+                        <div style="margin-top:12px">
+                            <h3 style="font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin:0 0 10px">{{ $ttSec['title'] }} ({{ $ttSec['items']->count() }})</h3>
+                            <div class="tt-card-grid">
+                    @endif
+                    @foreach($ttSec['items'] as $entry)
                     @php
-                        $statusColour = match($entry->status) {
-                            'active'    => 'green',
-                            'completed' => 'blue',
-                            'cancelled' => 'red',
-                            default     => 'amber',
+                        $ts = $entry->time_status ?? null;
+                        $statusColour = match($ts?->state ?? $entry->status) {
+                            'in_progress', 'early_scanning', 'active' => 'green',
+                            'late_scanning', 'upcoming' => 'amber',
+                            'completed', 'ended' => 'blue',
+                            'cancelled', 'invalid_schedule' => 'red',
+                            default => 'amber',
                         };
+                        $statusDisplay = $ts?->badge_label ?? ucfirst($entry->status);
                         $entryType = $entry->assessment_type ?? 'exam';
                         $paymentLabel = in_array($entryType, ['test', 'makeup'], true)
                             ? 'Fee exempt'
@@ -520,7 +583,7 @@
                                 : ((int) $entry->payment_required === 1 ? 'Required' : 'Exempt'));
                         $examinerName = ($hasExaminerId ?? false) && !empty($entry->examiner_name) ? $entry->examiner_name : null;
                         $formattedDate = $entry->exam_date
-                            ? \Illuminate\Support\Carbon::parse($entry->exam_date)->format('D, d M Y')
+                            ? \Illuminate\Support\Carbon::parse($entry->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('D, d M Y')
                             : '—';
                         $hasMissingEndTime = empty($entry->end_time);
                         $timeRange = substr($entry->start_time, 0, 5) . ($hasMissingEndTime ? ' (Missing End Time)' : ' – ' . substr($entry->end_time, 0, 5));
@@ -536,6 +599,9 @@
                                     @if(!empty($entry->examination_id) && !empty($entry->examination_reference))
                                         &middot; <a href="{{ route('admin.examinations.show', $entry->examination_id) }}" style="color:var(--navy);font-weight:700;text-decoration:none">{{ $entry->examination_reference }} ({{ \Illuminate\Support\Str::limit($entry->examination_title, 26) }})</a>
                                     @endif
+                                    @if($ts?->relative_label)
+                                        &middot; <strong style="color:{{ $ts->isOperational() ? 'var(--emerald)' : ($ts->isHistorical() ? 'var(--ink-4)' : 'var(--navy)') }}">{{ $ts->relative_label }}</strong>
+                                    @endif
                                 </p>
                             </div>
                             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -545,7 +611,7 @@
                                 @if($hasMissingEndTime)
                                     <span class="admin-status red">No End Time</span>
                                 @endif
-                                <span class="admin-status {{ $statusColour }}">{{ ucfirst($entry->status) }}</span>
+                                <span class="admin-status {{ $statusColour }}">{{ $statusDisplay }}</span>
                             </div>
                         </div>
 
@@ -587,13 +653,16 @@
                             </div>
                         </div>
                     </article>
-                @empty
-                    <div class="admin-empty" style="grid-column:1 / -1;text-align:center;padding:38px 20px">
-                        <strong>No {{ strtolower($typeHeading) }} scheduled yet</strong>
-                        Use "{{ $createCta }}" above to configure a new assessment, or import a timetable CSV batch.
-                    </div>
-                @endforelse
-            </div>
+                @endforeach
+                    @if($ttSec['collapsible'])
+                            </div>
+                        </details>
+                    @else
+                            </div>
+                        </div>
+                    @endif
+                @endforeach
+            @endif
 
             @if($entries->hasPages())
                 <div style="margin-top:18px">{{ $entries->links() }}</div>

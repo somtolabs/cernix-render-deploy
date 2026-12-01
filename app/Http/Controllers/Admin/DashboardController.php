@@ -99,7 +99,17 @@ class DashboardController extends Controller
 
     public function createSession(Request $request): JsonResponse
     {
-        if (! $this->isAdminLike()) return $this->forbidden();
+        $user = Auth::guard('api')->user();
+        if (! $user || ! \App\Support\Roles::canManageSessions($user->role)) {
+            return $this->forbidden();
+        }
+
+        if (DB::table('exam_sessions')->where('is_active', true)->exists()) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'An active academic session is already established and is protected from casual changes.',
+            ], 409);
+        }
 
         $data = $request->validate([
             'semester'      => 'required|string|max:100',
@@ -107,47 +117,78 @@ class DashboardController extends Controller
             'fee_amount'    => 'required|numeric|min:0',
         ]);
 
-        $id = DB::table('exam_sessions')->insertGetId([
+        $now = now();
+        $payload = [
             'semester'      => $data['semester'],
             'academic_year' => $data['academic_year'],
             'fee_amount'    => $data['fee_amount'],
             'aes_key'       => $this->cryptoService->generateRandomKey(),
             'hmac_secret'   => $this->cryptoService->generateRandomKey(),
-            'is_active'     => false,
-            'created_at'    => now(),
-            'updated_at'    => now(),
-        ], 'session_id');
+            'is_active'     => true,
+            'created_at'    => $now,
+            'updated_at'    => $now,
+        ];
+        if (Schema::hasColumn('exam_sessions', 'is_locked')) {
+            $payload['is_locked'] = true;
+            $payload['established_at'] = $now;
+            $payload['established_by'] = (string) ($user->email ?? $user->username ?? $user->id);
+        }
+
+        $id = DB::table('exam_sessions')->insertGetId($payload, 'session_id');
+
+        $this->auditService->logAction(
+            (string) $user->id,
+            'super_admin',
+            'session.established',
+            ['session_id' => $id, 'semester' => $data['semester'], 'academic_year' => $data['academic_year']]
+        );
 
         return response()->json([
             'status'  => 'success',
-            'message' => 'Session created',
+            'message' => 'Academic session established and locked.',
             'data'    => DB::table('exam_sessions')->where('session_id', $id)->first(),
         ], 201);
     }
 
     public function activateSession(Request $request, int $id): JsonResponse
     {
-        if (! $this->isAdminLike()) return $this->forbidden();
+        $user = Auth::guard('api')->user();
+        if (! $user || ! \App\Support\Roles::canManageSessions($user->role)) {
+            return $this->forbidden();
+        }
 
         if (! DB::table('exam_sessions')->where('session_id', $id)->exists()) {
             return response()->json(['status' => 'error', 'message' => 'Session not found'], 404);
         }
 
-        DB::transaction(function () use ($id) {
-            DB::table('exam_sessions')->update(['is_active' => false, 'updated_at' => now()]);
+        if (DB::table('exam_sessions')->where('is_active', true)->exists()) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'The active academic session has already been established and cannot be casually switched.',
+            ], 409);
+        }
+
+        $now = now();
+        DB::transaction(function () use ($id, $user, $now) {
+            $updates = ['is_active' => true, 'updated_at' => $now];
+            if (Schema::hasColumn('exam_sessions', 'is_locked')) {
+                $updates['is_locked'] = true;
+                $updates['established_at'] = $now;
+                $updates['established_by'] = (string) ($user->email ?? $user->username ?? $user->id);
+            }
             DB::table('exam_sessions')
                 ->where('session_id', $id)
-                ->update(['is_active' => true, 'updated_at' => now()]);
+                ->update($updates);
         });
 
         $this->auditService->logAction(
-            (string) Auth::guard('api')->user()->id,
-            'admin',
-            'session.activated',
+            (string) $user->id,
+            'super_admin',
+            'session.established',
             ['session_id' => $id]
         );
 
-        return response()->json(['status' => 'success', 'message' => 'Session activated']);
+        return response()->json(['status' => 'success', 'message' => 'Academic session established and protected.']);
     }
 
     // ── Examiners ──────────────────────────────────────────────────────────────

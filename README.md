@@ -1,8 +1,8 @@
-# CERNIX - Secure Exam Access & Verification System
+# SAVES — Secure Examination Verification System
 
-> **Important:** CERNIX is an academic project demonstration. Payment verification uses demo configuration unless an institution connects its official payment account. Student identity verification uses a simulated SIS. Do not use this repository as a live institutional records system without a security and infrastructure review.
+> **Important:** SAVES is an academic project demonstration. Payment verification uses demo configuration unless an institution connects its official payment account. Student identity verification uses an administrator-managed official student registry. Do not use this repository as a live institutional records system without a security and infrastructure review.
 
-CERNIX is a Laravel 11 exam-access application for student registration, fee verification, QR exam passes, examiner scanning, administrative review, and audit logging. Laravel remains the primary application. The optional Python intelligence module analyzes exported operational logs for deeper review.
+SAVES is a Laravel 11 examination access and verification application supporting official student registry onboarding, identity document & photo verification, overall examination arrangements with shared Remita RRR or fee configuration, independent course-specific QR Access IDs, examiner hall entry/submission scanning, administrative review, and audit logging. Laravel remains the primary application; the optional Python intelligence module analyzes exported operational logs for deeper review.
 
 ## Main Portals
 

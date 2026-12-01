@@ -7,22 +7,19 @@
     $canonicalType = \App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null);
     $typeLabel     = match($canonicalType) { 'test' => 'In-Semester Test', 'makeup' => 'Make-up Examination', default => 'Regular Examination' };
     $listHeading   = match($canonicalType) { 'test' => 'Tests', 'makeup' => 'Make-up Exams', default => 'Examinations' };
+    $examTimeStatus = $exam->time_status ?? app(\App\Services\AssessmentTimeService::class)->getStatus($exam);
 
     $photoApproved = ($student->photo_status ?? '') === 'approved';
     $hasPayment    = (bool) ($payment ?? null);
-    $needsPayment  = ($exam->payment_required_effective ?? true) && ! $hasPayment;
+    $needsPayment  = ! ($exam->payment_cleared ?? (! ($exam->payment_required_effective ?? true) || $hasPayment || ! empty($exam->has_shared_exam_rrr)));
     $regIncomplete = !empty($exam->register_incomplete);
+    $timeAllowed   = (bool) ($exam->pass_time_allowed ?? ($examTimeStatus->isUpcoming() || $examTimeStatus->isEarlyScanning() || $examTimeStatus->isInProgress()));
 
     $qrStatus      = $exam->qr_status ?? 'Not Generated';
     $hasQr         = $exam->qr_token && in_array($qrStatus, ['Generated / Unused', 'Used'], true);
     $att           = $exam->attendance_record ?? null;
     $attStatus     = $att->status ?? 'not_checked_in';
-    $attLabel      = match($attStatus) {
-        'submitted'  => 'Submitted',
-        'checked_in' => 'Checked In (Writing)',
-        'flagged'    => 'Flagged for Review',
-        default      => 'Not Attended Yet',
-    };
+    $attLabel      = $examTimeStatus->attendanceStatusLabel($attStatus);
     $attChip       = match($attStatus) {
         'submitted'  => 'emerald',
         'checked_in' => 'amber',
@@ -40,6 +37,8 @@
             'pending_admin_approval' => 'Identity photos awaiting admin approval.',
             default                  => 'Upload passport photo and school ID card in Profile to unlock QR passes.',
         };
+    } elseif (! $hasQr && ! $timeAllowed) {
+        $blocker = $exam->pass_time_block_reason ?? 'QR pass generation is closed for this assessment window.';
     } elseif (! $hasQr && $needsPayment) {
         $blocker = 'Session payment verification is required before generating a QR pass for this regular examination.';
     }
@@ -205,6 +204,8 @@
                 <a class="btn btn-ghost" href="{{ route('student.exam-pass.course', ['timetable' => $exam->id]) }}">Print Pass</a>
             @elseif($regIncomplete)
                 <span class="chip amber" style="font-size:10.5px">Awaiting Register Confirmation</span>
+            @elseif(! $timeAllowed)
+                <span class="chip neutral" style="font-size:10.5px">Entry Closed</span>
             @elseif($photoApproved && ! $needsPayment)
                 <form method="POST" action="{{ route('student.pass.quick-generate', ['timetable' => $exam->id]) }}" style="margin:0">
                     @csrf
@@ -266,7 +267,7 @@
         <div class="sa-att-row">
             <div>
                 @if(!empty($att?->checked_in_at))
-                    <b>Checked in {{ \Illuminate\Support\Carbon::parse($att->checked_in_at)->timezone(config('app.timezone'))->format('D, d M Y · H:i') }}</b>
+                    <b>Checked in {{ \Illuminate\Support\Carbon::parse($att->checked_in_at)->timezone(\App\Services\AssessmentTimeService::TIMEZONE)->format('D, d M Y · H:i') }}</b>
                     <span style="color:var(--ink-3)"> &middot; {{ ($att->checkin_method ?? 'qr_scan') === 'assisted' ? 'Assisted check-in' : 'QR verification' }}</span>
                 @else
                     <span style="color:var(--ink-3)">No entrance check-in recorded for this assessment yet.</span>
@@ -274,7 +275,7 @@
             </div>
             @if(!empty($att?->submitted_at))
                 <span style="font-size:12px;font-weight:700;color:var(--emerald)">
-                    Submitted {{ \Illuminate\Support\Carbon::parse($att->submitted_at)->timezone(config('app.timezone'))->format('d M Y · H:i') }}
+                    Submitted {{ \Illuminate\Support\Carbon::parse($att->submitted_at)->timezone(\App\Services\AssessmentTimeService::TIMEZONE)->format('d M Y · H:i') }}
                 </span>
             @endif
         </div>

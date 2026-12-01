@@ -171,8 +171,12 @@ class AdminRoleControlsTest extends TestCase
         ])->get(route('admin.settings'))
             ->assertOk()
             ->assertSee('Save Fee Mapping')
-            ->assertSee('Save Demo Mode')
-            ->assertSee('Danger Zone');
+            ->assertSee('Danger Zone')
+            ->assertSee('Africa/Lagos (WAT)')
+            ->assertDontSee('Save Demo Mode')
+            ->assertDontSee('Demo Mode')
+            ->assertDontSee('Mock Payment Behavior')
+            ->assertDontSee('Clear Demo Data');
     }
 
     public function test_super_admin_and_admin_dashboards_and_settings_respect_role_boundaries(): void
@@ -208,11 +212,14 @@ class AdminRoleControlsTest extends TestCase
             ->assertOk()
             ->getContent();
 
+        $this->assertStringContainsString('Super Admin Control Center', $superDash);
         $this->assertStringContainsString('System &amp; Session Snapshot', $superDash);
-        $this->assertStringContainsString('Registers Awaiting Confirmation', $superDash);
-        $this->assertStringContainsString('CSC499', $superDash);
-        $this->assertStringContainsString('Attendance Hierarchy', $superDash);
+        $this->assertStringContainsString('Registry Integrity', $superDash);
+        $this->assertStringContainsString('Staff Governance', $superDash);
         $this->assertStringContainsString('Audit Trail', $superDash);
+        // Redundant assessment listings should not be duplicated on the home dashboard
+        $this->assertStringNotContainsString('Today&#039;s Assessments', $superDash);
+        $this->assertStringNotContainsString('CSC499', $superDash);
 
         $adminDash = $this->withSession([
             'examiner_id' => $admin->examiner_id,
@@ -223,11 +230,13 @@ class AdminRoleControlsTest extends TestCase
             ->assertOk()
             ->getContent();
 
+        $this->assertStringContainsString('Admin Operations Desk', $adminDash);
         $this->assertStringContainsString('Operations &amp; Attendance Snapshot', $adminDash);
-        $this->assertStringContainsString('Registers Awaiting Confirmation', $adminDash);
         $this->assertStringContainsString('Recent Scan Activity', $adminDash);
         $this->assertStringContainsString('Exam Sessions Overview', $adminDash);
         $this->assertStringNotContainsString('Recent System Activity', $adminDash);
+        $this->assertStringNotContainsString('Staff Governance', $adminDash);
+        $this->assertStringNotContainsString('CSC499', $adminDash);
 
         $adminSettings = $this->withSession([
             'examiner_id' => $admin->examiner_id,
@@ -241,6 +250,7 @@ class AdminRoleControlsTest extends TestCase
         $this->assertStringContainsString('No editable settings are available for this role', $adminSettings);
         $this->assertStringNotContainsString('Save Fee Mapping', $adminSettings);
         $this->assertStringNotContainsString('Save Demo Mode', $adminSettings);
+        $this->assertStringNotContainsString('Demo Mode', $adminSettings);
         $this->assertStringNotContainsString('Danger Zone', $adminSettings);
     }
 

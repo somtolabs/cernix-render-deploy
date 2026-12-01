@@ -84,15 +84,31 @@ class ExamPassService
             throw new RuntimeException('You are not registered on the confirmed student register for this assessment.');
         }
 
-        if (! $this->examRequiresPayment($exam)) {
+        $examination = (! empty($exam->examination_id) && Schema::hasTable('examinations'))
+            ? DB::table('examinations')->where('id', (int) $exam->examination_id)->first()
+            : null;
+
+        // Enforce authoritative Africa/Lagos schedule & entry-window eligibility before payment or issuance.
+        $timeEligibility = $this->checkTimeEligibility($exam);
+        if (! $timeEligibility['allowed']) {
+            throw new RuntimeException((string) $timeEligibility['reason']);
+        }
+
+        if (! $this->examRequiresPayment($exam, $examination)) {
             return $this->issueQrPass($matricNo, $sessionId, $timetableId);
         }
 
-        if ($expectedAmount <= 0) {
+        $effectiveExpectedAmount = ($examination && isset($examination->expected_fee_amount) && (float) $examination->expected_fee_amount > 0)
+            ? (float) $examination->expected_fee_amount
+            : $expectedAmount;
+
+        if ($effectiveExpectedAmount <= 0) {
             throw new RuntimeException('School fee is not configured for this student department.');
         }
 
         $supportsSessionPayment = Schema::hasColumn('payment_records', 'session_id');
+        $supportsExamPayment = Schema::hasColumn('payment_records', 'examination_id');
+
         $existingPaymentQuery = DB::table('payment_records')
             ->where('student_id', $matricNo);
 
@@ -103,16 +119,35 @@ class ExamPassService
             });
         }
 
+        if ($supportsExamPayment && $examination) {
+            $existingPaymentQuery->where(function ($query) use ($examination) {
+                $query->where('examination_id', (int) $examination->id)
+                    ->orWhereNull('examination_id');
+            });
+        }
+
         $existingPayment = $existingPaymentQuery
             ->orderByDesc('verified_at')
             ->first();
+
+        $sharedExamRrr = ($examination && isset($examination->shared_rrr_reference))
+            ? strtoupper(trim((string) $examination->shared_rrr_reference))
+            : '';
+        $usingSharedExamRef = false;
+
+        if (! $existingPayment && $rrrNumber === '' && $sharedExamRrr !== '') {
+            $rrrNumber = $sharedExamRrr;
+            $usingSharedExamRef = true;
+        } elseif ($sharedExamRrr !== '' && $rrrNumber === $sharedExamRrr) {
+            $usingSharedExamRef = true;
+        }
 
         if (! $existingPayment && $rrrNumber === '') {
             throw new RuntimeException('Enter the RRR used for this exam session.');
         }
 
         $paymentReference = $existingPayment?->rrr_number
-            ?? $this->paymentReference($rrrNumber, $matricNo);
+            ?? $this->paymentReference($rrrNumber, $matricNo, $usingSharedExamRef && $examination ? (int) $examination->id : null);
 
         $paymentByReference = DB::table('payment_records')
             ->where('rrr_number', $paymentReference)
@@ -141,30 +176,40 @@ class ExamPassService
         $existingPayment ??= $paymentByReference;
         $remitaResponse = $existingPayment
             ? json_decode((string) $existingPayment->remita_response, true, 512, JSON_THROW_ON_ERROR)
-            : $this->verifyPayment($rrrNumber, $expectedAmount);
+            : $this->verifyPayment($rrrNumber, $effectiveExpectedAmount, $usingSharedExamRef, $examination);
 
         return DB::transaction(function () use (
             $matricNo,
             $sessionId,
             $timetableId,
             $paymentReference,
-            $expectedAmount,
+            $effectiveExpectedAmount,
             $remitaResponse,
             $existingPayment,
             $supportsSessionPayment,
+            $supportsExamPayment,
+            $examination,
+            $usingSharedExamRef,
+            $rrrNumber,
         ) {
             if (! $existingPayment) {
                 $paymentRecord = [
                     'student_id' => $matricNo,
                     'rrr_number' => $paymentReference,
-                    'amount_declared' => $expectedAmount,
-                    'amount_confirmed' => (float) ($remitaResponse['amount'] ?? $expectedAmount),
+                    'amount_declared' => $effectiveExpectedAmount,
+                    'amount_confirmed' => (float) ($remitaResponse['amount'] ?? $effectiveExpectedAmount),
                     'remita_response' => json_encode($remitaResponse, JSON_THROW_ON_ERROR),
                     'verified_at' => now(),
                 ];
 
                 if ($supportsSessionPayment) {
                     $paymentRecord['session_id'] = $sessionId;
+                }
+                if ($supportsExamPayment && $examination) {
+                    $paymentRecord['examination_id'] = (int) $examination->id;
+                }
+                if ($usingSharedExamRef && Schema::hasColumn('payment_records', 'shared_source_rrr')) {
+                    $paymentRecord['shared_source_rrr'] = $rrrNumber;
                 }
 
                 DB::table('payment_records')->insert($paymentRecord);
@@ -176,6 +221,16 @@ class ExamPassService
 
             return $this->issueQrPass($matricNo, $sessionId, $timetableId);
         });
+    }
+
+    /**
+     * Evaluate whether a new QR entry pass may currently be generated for an assessment paper.
+     *
+     * @return array{allowed: bool, reason: ?string, time_status: AssessmentTimeStatus}
+     */
+    public function checkTimeEligibility(object $exam): array
+    {
+        return app(AssessmentTimeService::class)->checkPassEligibility($exam);
     }
 
     private function issueQrPass(string $matricNo, int $sessionId, int $timetableId): array
@@ -190,8 +245,13 @@ class ExamPassService
             }
 
             $existingToken = $existingTokenQuery->orderByDesc('issued_at')->first();
-            if ($existingToken && strtoupper((string) $existingToken->status) === 'UNUSED') {
+            $existingStatus = strtoupper((string) ($existingToken->status ?? ''));
+            if ($existingToken && $existingStatus === 'UNUSED') {
                 return $this->tokenResult($existingToken);
+            }
+
+            if ($existingToken && $existingStatus === 'REVOKED') {
+                throw new RuntimeException('This course QR pass has been revoked and cannot be regenerated. Contact the examination office.');
             }
 
             if ($existingToken) {
@@ -202,8 +262,12 @@ class ExamPassService
         });
     }
 
-    private function paymentReference(string $rrrNumber, string $matricNo): string
+    private function paymentReference(string $rrrNumber, string $matricNo, ?int $sharedExaminationId = null): string
     {
+        if ($sharedExaminationId !== null) {
+            return $rrrNumber . '-E' . $sharedExaminationId . '-' . strtoupper(substr(hash('sha256', $matricNo), 0, 12));
+        }
+
         if ($rrrNumber !== 'TEST-DEMO') {
             return $rrrNumber;
         }
@@ -226,10 +290,11 @@ class ExamPassService
         ];
     }
 
-    private function verifyPayment(string $rrrNumber, float $expectedAmount): array
+    private function verifyPayment(string $rrrNumber, float $expectedAmount, bool $usingSharedExamRef = false, ?object $examination = null): array
     {
         if (DepartmentFees::startsWithTestPrefix($rrrNumber)) {
-            $isAllowedDemoReference = $rrrNumber === 'TEST-DEMO'
+            $isAllowedDemoReference = $usingSharedExamRef
+                || $rrrNumber === 'TEST-DEMO'
                 || array_key_exists($rrrNumber, DepartmentFees::DEMO_RRR_FEES)
                 || array_key_exists($rrrNumber, DepartmentFees::DEMO_RRR_MATRICS);
 
@@ -245,13 +310,17 @@ class ExamPassService
                 'status' => 'Verified Demo Payment',
                 'amount' => (string) $expectedAmount,
                 'RRR' => $rrrNumber,
-                'payment_type' => 'School Fees',
-                'payment_source' => 'demo',
+                'payment_type' => $usingSharedExamRef ? 'Examination Shared Fee Reference' : 'School Fees',
+                'payment_source' => $usingSharedExamRef ? 'examination_demo' : 'demo',
             ];
         }
 
         if (DepartmentFees::isDemoMode()) {
             throw new RuntimeException('Use a valid demo RRR starting with TEST-, for example TEST-0001 or TEST-DEMO.');
+        }
+
+        if ($usingSharedExamRef && $examination) {
+            return $this->remita->verifySharedExaminationReference($rrrNumber, $expectedAmount, (int) $examination->id);
         }
 
         return $this->remita->verifyPayment($rrrNumber, $expectedAmount);
@@ -328,9 +397,9 @@ class ExamPassService
         throw new RuntimeException('your profile is awaiting admin approval before you can generate an exam pass.');
     }
 
-    private function examRequiresPayment(object $exam): bool
+    private function examRequiresPayment(object $exam, ?object $examination = null): bool
     {
-        return AssessmentTimeService::requiresPayment($exam);
+        return AssessmentTimeService::requiresPayment($exam, $examination);
     }
 
     /**

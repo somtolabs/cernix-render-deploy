@@ -313,11 +313,12 @@
         $globalSubmitted += ($sum->firstWhere('status', 'submitted')?->cnt ?? 0);
         $globalCheckedIn += ($sum->firstWhere('status', 'checked_in')?->cnt ?? 0);
     }
-    $globalNotSubmitted = $globalTotal - $globalSubmitted;
+        $globalNotSubmitted = $globalTotal - $globalSubmitted;
+        $hasLiveToday = $todaysExams->contains(fn ($e) => ! ($e->time_status?->hasElapsed() ?? false));
 @endphp
 <div class="stat-row" style="margin-bottom:20px">
     <div class="stat-cell">
-        <div class="stat-cell-label">Total Present</div>
+        <div class="stat-cell-label">{{ $hasLiveToday ? 'Total Present' : 'Attended Today' }}</div>
         <div class="stat-cell-value">{{ $globalTotal }}</div>
         <div class="stat-cell-sub">across {{ $todaysExams->count() }} assessment{{ $todaysExams->count() !== 1 ? 's' : '' }} today</div>
     </div>
@@ -329,7 +330,7 @@
     <div class="stat-cell">
         <div class="stat-cell-label">Not Submitted</div>
         <div class="stat-cell-value" style="{{ $globalNotSubmitted > 0 ? 'color:var(--amber)' : 'color:var(--emerald)' }}">{{ $globalNotSubmitted }}</div>
-        <div class="stat-cell-sub">still writing or absent</div>
+        <div class="stat-cell-sub">{{ $hasLiveToday ? 'still writing or pending exit' : 'unconfirmed script exits' }}</div>
     </div>
 </div>
 @endif
@@ -340,7 +341,44 @@
         Your assessments will appear here once the admin has added them to the timetable and assigned you as invigilator. When an assessment is scheduled, start its session here before scanning student QR passes.
     </div>
 @else
-    @foreach($todaysExams as $exam)
+    @php
+        $activeOrUpcomingToday = $todaysExams->filter(fn ($e) => ! ($e->time_status?->hasElapsed() ?? false))->values();
+        $completedEarlierToday = $todaysExams->filter(fn ($e) => $e->time_status?->hasElapsed() ?? false)->values();
+        $todayBuckets = [
+            ['title' => 'Current & Upcoming Today', 'items' => $activeOrUpcomingToday, 'collapsible' => false],
+            ['title' => 'Recently Completed Earlier Today', 'items' => $completedEarlierToday, 'collapsible' => $activeOrUpcomingToday->isNotEmpty()],
+        ];
+    @endphp
+    @foreach($todayBuckets as $bucket)
+        @if($bucket['items']->isEmpty()) @continue @endif
+        @if($bucket['collapsible'])
+            <details style="margin-top:20px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--bg)">
+                <summary style="font-size:13px;font-weight:800;color:var(--ink-2);cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center">
+                    <span>{{ $bucket['title'] }} ({{ $bucket['items']->count() }})</span>
+                    <span style="font-size:11px;color:var(--ink-3);font-weight:600">Show / Hide</span>
+                </summary>
+                <div style="margin-top:12px">
+        @elseif($completedEarlierToday->isNotEmpty() || $activeOrUpcomingToday->isNotEmpty())
+            <h2 style="font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin:0 0 10px">{{ $bucket['title'] }} ({{ $bucket['items']->count() }})</h2>
+        @endif
+
+        @php
+            $todayGroups = $bucket['items']->groupBy(fn ($e) => !empty($e->examination_id) ? ('exam_' . $e->examination_id) : 'standalone');
+        @endphp
+        @foreach($todayGroups as $tgKey => $tgItems)
+        @php $firstEx = $tgItems->first(); @endphp
+        @if($tgKey !== 'standalone')
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:18px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line-2)">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    @if(!empty($firstEx->examination_reference))
+                        <span class="mono" style="font-size:11px;font-weight:800;color:var(--navy);padding:2px 8px;border-radius:5px;background:rgba(51,71,95,.09)">{{ $firstEx->examination_reference }}</span>
+                    @endif
+                    <strong style="font-size:13.5px;color:var(--ink)">{{ $firstEx->examination_title ?? 'Examination Arrangement' }}</strong>
+                </div>
+                <span style="font-size:11.5px;color:var(--ink-3)">{{ $tgItems->count() }} paper{{ $tgItems->count() === 1 ? '' : 's' }} today</span>
+            </div>
+        @endif
+        @foreach($tgItems as $exam)
         @php
             $summary   = $attendanceSummary->get($exam->id, collect());
             $checkedIn = $checkedInStudents->get($exam->id, collect());
@@ -384,6 +422,9 @@
                         @endif
                         @php $assessTypeLabel = match(\App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null)) { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' }; @endphp
                         <span class="te-meta-item" style="font-weight:800;color:var(--ink-2)">{{ $assessTypeLabel }}</span>
+                        @if(isset($exam->time_status) && $exam->time_status->relative_label)
+                            <span class="te-meta-item" style="font-weight:800;color:{{ $exam->time_status->isOperational() ? 'var(--emerald)' : ($exam->time_status->isHistorical() ? 'var(--ink-4)' : 'var(--navy)') }}">{{ $exam->time_status->relative_label }}</span>
+                        @endif
                     </div>
                 </div>
                 <div class="te-head-actions">
@@ -424,6 +465,7 @@
             </div>
 
             {{-- Inline stat strip --}}
+            @php $examElapsed = $exam->time_status?->hasElapsed() ?? false; @endphp
             <div class="te-stat-strip">
                 @if($expected > 0)
                 <div class="te-stat-cell">
@@ -432,7 +474,7 @@
                 </div>
                 @endif
                 <div class="te-stat-cell">
-                    <span class="te-stat-label">Present</span>
+                    <span class="te-stat-label">{{ $examElapsed ? 'Was Present' : 'Present' }}</span>
                     <span class="te-stat-num">{{ $total }}</span>
                 </div>
                 <div class="te-stat-cell">
@@ -440,12 +482,12 @@
                     <span class="te-stat-num green">{{ $cntSub }}</span>
                 </div>
                 <div class="te-stat-cell">
-                    <span class="te-stat-label">Still Writing</span>
+                    <span class="te-stat-label">{{ $examElapsed ? 'Was Writing (No Exit)' : 'Still Writing' }}</span>
                     <span class="te-stat-num {{ ($total - $cntSub) > 0 ? 'amber' : '' }}">{{ $total - $cntSub }}</span>
                 </div>
                 @if($absent !== null)
                 <div class="te-stat-cell">
-                    <span class="te-stat-label">Absent</span>
+                    <span class="te-stat-label">{{ $examElapsed ? 'Not Checked In' : 'Absent' }}</span>
                     <span class="te-stat-num {{ $absent > 0 ? 'red' : '' }}">{{ $absent }}</span>
                 </div>
                 @endif
@@ -465,7 +507,7 @@
             {{-- Attendance list --}}
             @if($checkedIn->isNotEmpty())
                 <div class="te-att-heading">
-                    Roster &mdash; {{ $total }} present
+                    {{ $examElapsed ? "Historical Attendance — {$total} attended" : "Roster — {$total} present" }}
                     @if($expected > 0) &middot; {{ $expected }} registered @endif
                 </div>
                 <div class="att-list">
@@ -476,8 +518,10 @@
                             $isLate      = false;
                             if ($checkedInAt && !empty($exam->start_time)) {
                                 try {
-                                    $graceCutoff = \Carbon\Carbon::parse(today()->toDateString() . ' ' . $exam->start_time)->addMinutes(15);
-                                    $isLate = \Carbon\Carbon::parse($checkedInAt)->gt($graceCutoff);
+                                    $tzLagos = \App\Services\AssessmentTimeService::TIMEZONE;
+                                    $examDateClean = substr((string) ($exam->exam_date ?? ''), 0, 10) ?: \Carbon\Carbon::now($tzLagos)->toDateString();
+                                    $graceCutoff = \Carbon\Carbon::parse($examDateClean . ' ' . $exam->start_time, $tzLagos)->addMinutes(15);
+                                    $isLate = \Carbon\Carbon::parse($checkedInAt)->setTimezone($tzLagos)->gt($graceCutoff);
                                 } catch (\Throwable $e) {
                                     $isLate = false;
                                 }
@@ -533,7 +577,7 @@
                                         Mark Submitted
                                     </button>
                                 @else
-                                    <span class="ex-badge active">Present</span>
+                                    <span class="ex-badge active">{{ $examElapsed ? 'Was Present' : 'Present' }}</span>
                                 @endif
                             </div>
                         </div>
@@ -541,8 +585,10 @@
                 </div>
             @else
                 <div class="te-empty-state">
-                    <strong>No students checked in yet</strong>
-                    @if($isActive)
+                    <strong>{{ $examElapsed ? 'No students checked in for this paper' : 'No students checked in yet' }}</strong>
+                    @if($examElapsed)
+                        This assessment period has ended. Historical attendance and submission logs remain preserved above.
+                    @elseif($isActive)
                         Session is active. Students will appear here as they scan their QR pass at the entrance.
                     @else
                         Start the session above to enable scanning. Students will appear here in real time.
@@ -551,7 +597,13 @@
             @endif
 
         </div>{{-- .te-card --}}
+        @endforeach
     @endforeach
+    @if($bucket['collapsible'])
+        </div>
+    </details>
+    @endif
+@endforeach
 @endif
 @endsection
 

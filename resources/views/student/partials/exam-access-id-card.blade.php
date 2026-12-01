@@ -2,26 +2,30 @@
     $assignedExam   = $passExam ?? $nextExam;
     $regIncomplete  = !empty($assignedExam?->register_incomplete);
     $rawStatus      = strtoupper((string) ($token->status ?? 'UNAVAILABLE'));
-    $status         = $regIncomplete ? 'AWAITING_REGISTER' : $rawStatus;
+    $tsCard         = $assignedExam?->time_status ?? null;
+    $entryExpired   = $rawStatus === 'UNUSED' && ($tsCard?->hasElapsed() ?? false);
+    $status         = $regIncomplete ? 'AWAITING_REGISTER' : ($entryExpired ? 'EXPIRED_WINDOW' : $rawStatus);
 
     $statusLabel = match ($status) {
         'AWAITING_REGISTER' => 'Awaiting Register Confirmation',
+        'EXPIRED_WINDOW'    => 'Entry Window Ended',
         'UNUSED'            => 'Valid for Entry',
         'USED'              => 'Used · Scanned',
         'REVOKED'           => 'Revoked',
         default             => 'Unavailable',
     };
     $statusChip = match ($status) {
-        'AWAITING_REGISTER' => 'amber',
-        'UNUSED'            => 'emerald',
-        'USED'              => 'amber',
-        'REVOKED'           => 'red',
-        default             => 'neutral',
+        'AWAITING_REGISTER', 'EXPIRED_WINDOW' => 'amber',
+        'UNUSED'                              => 'emerald',
+        'USED'                                => 'amber',
+        'REVOKED'                             => 'red',
+        default                               => 'neutral',
     };
     $statusHint = match ($status) {
         'AWAITING_REGISTER' => 'Department register is awaiting administrative confirmation. Credential activates once confirmed.',
+        'EXPIRED_WINDOW'    => 'This paper’s scheduled examination window has ended. Unused passes cannot be used after hall entry closes.',
         'UNUSED'            => 'Present this single-use credential with full screen brightness at the examination hall entrance.',
-        'USED'              => 'Credential already verified at entrance' . (!empty($token?->used_at) ? ' (' . \Illuminate\Support\Carbon::parse($token->used_at)->timezone(config('app.timezone'))->format('d M Y, H:i') . ')' : '') . '. Retain open for script submission check if applicable.',
+        'USED'              => 'Credential already verified at entrance' . (!empty($token?->used_at) ? ' (' . \Illuminate\Support\Carbon::parse($token->used_at)->timezone(\App\Services\AssessmentTimeService::TIMEZONE)->format('d M Y, H:i') . ')' : '') . '. Retain open for script submission check if applicable.',
         'REVOKED'           => 'Revoked by administrator — invalid for hall entry. Contact the examination office.',
         default             => 'Credential currently unavailable for verification.',
     };
@@ -363,7 +367,7 @@
                 <div class="qp-id-line">
                     <span class="qp-id-matric">{{ $student->matric_no }}</span>
                     @if($isPhotoVerified)
-                        <span class="qp-id-verified">&middot; CERNIX Verified</span>
+                        <span class="qp-id-verified">&middot; SAVES Verified</span>
                     @else
                         <span style="font-size:10.5px;font-weight:700;color:var(--amber)">&middot; Identity Pending</span>
                     @endif
@@ -377,7 +381,7 @@
         {{-- Center QR Verification Stage --}}
         <section class="qp-qr-stage" aria-label="Verification QR code">
             <div class="qp-qr-section qr-pass-code" style="display:grid;place-items:center;width:100%">
-                <div class="qp-qr-box {{ in_array($status, ['REVOKED', 'AWAITING_REGISTER'], true) ? 'is-disabled' : '' }}">
+                <div class="qp-qr-box {{ in_array($status, ['REVOKED', 'AWAITING_REGISTER', 'EXPIRED_WINDOW'], true) ? 'is-disabled' : '' }}">
                     @if($qrSvg && $status !== 'AWAITING_REGISTER')
                         {!! $qrSvg !!}
                     @elseif($status === 'AWAITING_REGISTER')
@@ -389,6 +393,8 @@
                 <p class="qp-scan-hint">
                     @if($status === 'UNUSED')
                         Present unobstructed at the hall gate for invigilator scan.
+                    @elseif($status === 'EXPIRED_WINDOW')
+                        Scheduled entry window has concluded for this course paper.
                     @elseif($status === 'USED')
                         Already verified at gate &middot; keep available for script submission.
                     @elseif($status === 'REVOKED')
@@ -429,8 +435,14 @@
                     <span class="qp-detail-label">Academic Session</span>
                     <span class="qp-detail-value">{{ $sessionValue ?: '—' }}</span>
                 </div>
+                @if(!empty($assignedExam?->examiner_name))
+                <div class="qp-spec" style="grid-column:span {{ !empty($assignedExam?->examination_title) ? '1' : '2' }};border-left:0;padding-left:0">
+                    <span class="qp-detail-label">Assigned Examiner</span>
+                    <span class="qp-detail-value">{{ $assignedExam->examiner_name }}</span>
+                </div>
+                @endif
                 @if(!empty($assignedExam?->examination_title))
-                <div class="qp-spec" style="grid-column:span 2;border-left:0;padding-left:0;border-top:1px solid var(--line, #e6e4dc);border-bottom:0">
+                <div class="qp-spec" style="{{ !empty($assignedExam?->examiner_name) ? '' : 'grid-column:span 2;border-left:0;padding-left:0;' }}border-bottom:0">
                     <span class="qp-detail-label">Examination Arrangement</span>
                     <span class="qp-detail-value">{{ $assignedExam->examination_title }}@if(!empty($assignedExam->examination_reference)) ({{ $assignedExam->examination_reference }})@endif</span>
                 </div>
@@ -443,7 +455,7 @@
         <div>{{ $statusHint }}</div>
         <div class="qp-foot-meta">
             <span>Issued {{ $issuedAt }}</span>
-            <span>Single-use encrypted course credential</span>
+            <span>Valid only for {{ $assignedExam->course_code ?? 'this paper' }} &middot; Single-use encrypted credential</span>
         </div>
     </footer>
 

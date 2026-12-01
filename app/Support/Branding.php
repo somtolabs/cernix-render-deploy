@@ -87,7 +87,7 @@ final class Branding
         $dataUri = self::logoDataUri();
         if ($dataUri && preg_match('/^data:image\/(\w+);base64,(.+)$/s', $dataUri, $m)) {
             $ext     = $m[1] === 'jpeg' ? 'jpg' : $m[1];
-            $tmpPath = sys_get_temp_dir() . '/cernix-logo-' . md5($m[2]) . '.' . $ext;
+            $tmpPath = sys_get_temp_dir() . '/saves-logo-' . md5($m[2]) . '.' . $ext;
             if (! file_exists($tmpPath)) {
                 file_put_contents($tmpPath, base64_decode($m[2]));
             }
@@ -121,14 +121,18 @@ final class Branding
     {
         try {
             if (! Schema::hasTable('cernix_settings')) {
-                return 'Exam Verification System';
+                return 'SAVES';
             }
 
             $value = DB::table('cernix_settings')->where('key', 'system_name')->value('value');
 
-            return (is_string($value) && $value !== '') ? $value : 'Exam Verification System';
+            if (is_string($value) && $value !== '' && strtoupper(trim($value)) !== 'CERNIX') {
+                return $value;
+            }
+
+            return 'SAVES';
         } catch (\Throwable) {
-            return 'Exam Verification System';
+            return 'SAVES';
         }
     }
 }

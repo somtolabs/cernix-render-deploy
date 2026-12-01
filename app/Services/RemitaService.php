@@ -29,6 +29,38 @@ class RemitaService
             throw new RuntimeException('RRR has already been used for a payment record.');
         }
 
+        return $this->verifyRemitaTransaction($rrrNumber, $expectedAmount);
+    }
+
+    /**
+     * Verify an examination-level shared Remita RRR reference configured by an administrator.
+     *
+     * Unlike student-submitted personal RRRs, a trusted shared examination reference may apply
+     * across multiple eligible candidates sitting papers within that examination arrangement.
+     */
+    public function verifySharedExaminationReference(string $rrrNumber, float $expectedAmount, int $examinationId): array
+    {
+        if (\Illuminate\Support\Facades\Schema::hasColumn('payment_records', 'examination_id')
+            && \Illuminate\Support\Facades\Schema::hasColumn('payment_records', 'shared_source_rrr')) {
+            $cached = DB::table('payment_records')
+                ->where('examination_id', $examinationId)
+                ->where('shared_source_rrr', $rrrNumber)
+                ->orderByDesc('verified_at')
+                ->first();
+
+            if ($cached && ! empty($cached->remita_response)) {
+                $decoded = json_decode((string) $cached->remita_response, true);
+                if (is_array($decoded) && $this->amountMatches($expectedAmount, (float) ($decoded['amount'] ?? $expectedAmount))) {
+                    return $decoded;
+                }
+            }
+        }
+
+        return $this->verifyRemitaTransaction($rrrNumber, $expectedAmount);
+    }
+
+    private function verifyRemitaTransaction(string $rrrNumber, float $expectedAmount): array
+    {
         $body = $this->queryRemita($rrrNumber);
 
         if (! $this->isPaymentSuccessful($body)) {

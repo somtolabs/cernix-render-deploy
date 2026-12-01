@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CERNIX — A Book</title>
+<title>SAVES — Secure Examination Verification</title>
 <template id="__bundler_thumbnail">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
   <rect width="400" height="400" fill="#fafaf7"/>
   <rect x="100" y="80" width="200" height="240" fill="#fff" stroke="#0a0f1f" stroke-width="2"/>
-  <text x="200" y="220" text-anchor="middle" fill="#0a0f1f" font-family="serif" font-size="36" font-style="italic">Cernix</text>
+  <text x="200" y="220" text-anchor="middle" fill="#0a0f1f" font-family="serif" font-size="36" font-style="italic">SAVES</text>
 </svg>
 </template>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500&display=swap" rel="stylesheet">
@@ -387,7 +387,7 @@ ol.steps li b{display:block;font-family:'Inter',sans-serif;font-weight:600;font-
 <div class="prog" id="prog"></div>
 
 <header class="bar" id="bar">
-  <a href="#top" class="brand"><span class="gly"></span><span>Cernix</span></a>
+  <a href="#top" class="brand"><span class="gly"></span><span>SAVES</span></a>
   <div class="ch"><span>Chapter</span> <b id="chCur">00</b> / <span>09</span></div>
 </header>
 
@@ -397,7 +397,7 @@ ol.steps li b{display:block;font-family:'Inter',sans-serif;font-weight:600;font-
   <section class="chapter cover in" id="ch0" data-ch="00">
     <div class="pre"><i></i>A Final Year Project<i></i></div>
     <h1 class="serif">
-      <span class="it">Cernix.</span><br/>
+      <span class="it">SAVES.</span><br/>
       A cryptographic key<br/>
       to the exam hall.
     </h1>
@@ -419,7 +419,7 @@ ol.steps li b{display:block;font-family:'Inter',sans-serif;font-weight:600;font-
     <figure class="plate">
       <img src="https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&w=1200&q=80" alt="Students seated for an exam"/>
       <figcaption class="cap">
-        <span><em>The exam hall, before Cernix — admission decided by paper, ink, and tired eyes.</em></span>
+        <span><em>The exam hall, before SAVES — admission decided by paper, ink, and tired eyes.</em></span>
         <span class="fig">Fig. 01</span>
       </figcaption>
     </figure>
@@ -469,7 +469,7 @@ ol.steps li b{display:block;font-family:'Inter',sans-serif;font-weight:600;font-
     <p class="body lede">Four steps. The student does two of them. The examiner does one. The system handles the rest, silently, in the background.</p>
 
     <ol class="steps">
-      <li><div><b>Register</b>The student selects faculty, department, level, and student number. Cernix generates the matric number and checks the required payment state.</div></li>
+      <li><div><b>Register</b>The student validates their official matriculation record, confirms identity documents, and obtains fee clearance. SAVES issues course-specific QR Access IDs per examination paper.</div></li>
       <li><div><b>Receive QR</b>A protected QR exam pass is generated for the verified student and session.</div></li>
       <li><div><b>Scan at the door</b>The examiner starts the scanner. The server verifies the pass and returns the admission decision.</div></li>
       <li><div><b>Admit</b>Green for admitted, red for rejected, amber for already used. Each decision is timestamped and audit-logged.</div></li>
@@ -485,7 +485,7 @@ ol.steps li b{display:block;font-family:'Inter',sans-serif;font-weight:600;font-
     <figure class="plate">
       <img src="https://images.unsplash.com/photo-1556761175-5973dc0f32e7?auto=format&fit=crop&w=1200&q=80" alt="A QR code being scanned with a phone"/>
       <figcaption class="cap">
-        <span><em>A scanner reading a Cernix exam pass at the door.</em></span>
+        <span><em>A scanner reading a SAVES exam pass at the door.</em></span>
         <span class="fig">Fig. 02</span>
       </figcaption>
     </figure>
@@ -519,7 +519,7 @@ ol.steps li b{display:block;font-family:'Inter',sans-serif;font-weight:600;font-
   <section class="chapter" id="ch7" data-ch="07">
     <div class="chap-num">Chapter Seven — The Pilot</div>
     <h1 class="title serif">Numbers from <em>one semester.</em></h1>
-    <p class="body lede dropcap">Across one full semester of pilot deployment — registration through scanning through dispute resolution — Cernix was measured against the paper-roster baseline. The numbers were collected by the team and audited by the supervising lecturer.</p>
+    <p class="body lede dropcap">Across one full semester of pilot deployment — registration through scanning through dispute resolution — SAVES was measured against the paper-roster baseline. The numbers were collected by the team and audited by the supervising lecturer.</p>
 
     <figure class="plate">
       <img src="https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=1200&q=80" alt="University lecture hall"/>

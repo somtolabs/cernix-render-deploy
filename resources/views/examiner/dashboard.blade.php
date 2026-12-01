@@ -30,12 +30,29 @@
     .scanner-controls { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:12px; border-top:1px solid var(--line); background:var(--bg); }
     .scanner-state { color:var(--ink-3); font-size:13px; line-height:1.45; max-width:520px; }
     .latest-result { display:grid; gap:9px; }
-    .latest-result strong { font-size:17px; }
-    .recent-scan-list { display:grid; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
-    .recent-scan-item { display:grid; gap:5px; padding:10px 4px 12px; border-bottom:1px solid var(--line); min-width:0; }
-    .recent-scan-top { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap; }
+    .latest-result strong { font-size:16px; }
+    .lr-card { border:1px solid var(--line); border-left:4px solid var(--navy); border-radius:11px; padding:12px 13px; background:#fff; display:grid; gap:9px; }
+    .lr-card.approved { border-left-color:var(--emerald); background:rgba(85,117,101,.045); }
+    .lr-card.duplicate { border-left-color:var(--amber); background:rgba(138,117,85,.045); }
+    .lr-card.rejected { border-left-color:var(--red); background:rgba(138,91,91,.045); }
+    .lr-directive { font-size:12px; font-weight:700; line-height:1.4; padding:6px 9px; border-radius:7px; background:rgba(255,255,255,.78); border:1px solid rgba(0,0,0,.06); }
+    .recent-scan-list { display:grid; gap:8px; margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+    .rs-filter-row { display:flex; gap:5px; flex-wrap:wrap; margin:4px 0 2px; }
+    .rs-pill { padding:4px 9px; border-radius:999px; border:1px solid var(--line); background:var(--bg); color:var(--ink-3); font-size:11px; font-weight:800; cursor:pointer; }
+    .rs-pill.active { background:var(--navy); border-color:var(--navy); color:#fff; }
+    .rs-search { width:100%; min-height:33px; padding:0 10px; border:1px solid var(--line); border-radius:8px; font-size:12px; background:#fff; color:var(--ink); box-sizing:border-box; }
+    .rs-feed { display:grid; gap:7px; max-height:480px; overflow-y:auto; padding-right:2px; }
+    .recent-scan-item { display:grid; gap:6px; padding:10px 11px; border:1px solid var(--line); border-left:3px solid var(--line-2); border-radius:10px; background:#fff; min-width:0; }
+    .recent-scan-item.is-approved { border-left-color:var(--emerald); }
+    .recent-scan-item.is-duplicate { border-left-color:var(--amber); }
+    .recent-scan-item.is-rejected { border-left-color:var(--red); }
+    .recent-scan-item[hidden] { display:none; }
+    .recent-scan-top { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; flex-wrap:wrap; }
     .recent-scan-top strong { color:var(--ink); font-size:13px; overflow-wrap:break-word; word-break:normal; }
-    .recent-scan-meta { color:var(--ink-3); font-size:12px; overflow-wrap:break-word; word-break:normal; }
+    .recent-scan-meta { color:var(--ink-3); font-size:11.5px; overflow-wrap:break-word; word-break:normal; }
+    .rs-dir-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:5px; font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:.04em; background:var(--bg); border:1px solid var(--line); color:var(--ink-2); }
+    .rs-dir-pill.entry { background:rgba(51,71,95,.07); color:var(--navy); border-color:rgba(51,71,95,.18); }
+    .rs-dir-pill.exit  { background:rgba(85,117,101,.09); color:var(--emerald); border-color:rgba(85,117,101,.24); }
     .result-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; margin-top:8px; }
     .result-grid span { color:var(--ink-3); font-size:10px; font-weight:900; text-transform:uppercase; letter-spacing:.08em; }
     .result-grid b { display:block; color:var(--ink); margin-top:2px; overflow-wrap:break-word; word-break:normal; }
@@ -128,40 +145,48 @@
 
 <div class="ex-page-head" style="align-items:flex-end;gap:12px;flex-wrap:wrap">
     <div>
-        <div class="cx-eyebrow">Hall Operations</div>
+        <div class="cx-eyebrow">Invigilation Operations Overview</div>
         <h1 class="ex-title">Scanner &amp; Invigilation Desk</h1>
-        <p class="ex-subtitle">Start a session from Today's Assessments before scanning. Every scan checks eligibility, hall assignment, and entry or submission status.</p>
+        <p class="ex-subtitle">Manage your active hall session, monitor examination progress, resolve verification exceptions, and scan candidate QR Access IDs.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}" style="min-height:36px">Today's Assessments</a>
-        <a class="ex-action secondary" href="{{ route('examiner.assessments') }}" style="min-height:36px">All Assessments</a>
+        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}" style="min-height:36px">Today's Papers</a>
+        <a class="ex-action secondary" href="{{ route('examiner.assessments') }}" style="min-height:36px">Examinations Directory</a>
+        <a class="ex-action secondary" href="{{ route('examiner.student-records') }}" style="min-height:36px">Candidate Records</a>
     </div>
 </div>
 
 @php
     $aCounts = $assessmentCounts ?? ['today' => ($todaysExams ?? collect())->count(), 'upcoming' => 0, 'completed' => 0, 'total' => ($assignedAssessments ?? collect())->count()];
     $sessSum = $activeSessionSummary ?? null;
+    $tTotals = $todayTotals ?? ['eligible' => 0, 'verified' => 0, 'yet_to_verify' => 0, 'submitted' => 0];
 @endphp
 <div class="ex-ops-strip" aria-label="Examiner operations summary">
     <div class="ex-ops-cell">
-        <div class="ex-ops-label">Today's Schedule</div>
-        <div class="ex-ops-val">{{ $aCounts['today'] }}</div>
-        <div class="ex-ops-sub">{{ $aCounts['upcoming'] }} upcoming &middot; {{ $aCounts['completed'] }} completed</div>
+        <div class="ex-ops-label">Assigned Schedule</div>
+        <div class="ex-ops-val">{{ $aCounts['today'] }} <span style="font-size:11.5px;font-weight:700;color:var(--ink-3)">today</span></div>
+        <div class="ex-ops-sub">{{ $aCounts['upcoming'] }} upcoming &middot; {{ $aCounts['total'] }} total</div>
     </div>
     <div class="ex-ops-cell">
-        <div class="ex-ops-label">{{ $sessSum ? 'Active Check-ins' : 'Assigned Assessments' }}</div>
-        <div class="ex-ops-val" style="color:var(--navy)">{{ $sessSum ? $sessSum['checked_in'] : $aCounts['total'] }}</div>
-        <div class="ex-ops-sub">{{ $sessSum ? ('of ' . $sessSum['eligible'] . ' eligible · ' . $sessSum['writing'] . ' writing') : 'Across academic session' }}</div>
+        <div class="ex-ops-label">{{ $sessSum ? 'Active Paper Check-ins' : 'Today Verified Progress' }}</div>
+        <div class="ex-ops-val" style="color:var(--navy)">
+            {{ $sessSum ? $sessSum['checked_in'] : $tTotals['verified'] }}
+            <span style="font-size:12px;font-weight:700;color:var(--ink-4)">/ {{ $sessSum ? $sessSum['eligible'] : $tTotals['eligible'] }}</span>
+        </div>
+        <div class="ex-ops-sub">
+            {{ $sessSum ? ($sessSum['absent'] . ' awaiting gate entry') : ($tTotals['yet_to_verify'] . ' candidates yet to verify') }}
+        </div>
+    </div>
+    @php $topSessElapsed = $activeTimeStatus?->hasElapsed() ?? (($activeTimetable['operational_state'] ?? '') === 'ended'); @endphp
+    <div class="ex-ops-cell">
+        <div class="ex-ops-label">{{ $sessSum ? 'Scripts Submitted' : 'Today Submitted' }}</div>
+        <div class="ex-ops-val" style="color:var(--emerald)">{{ $sessSum ? $sessSum['submitted'] : $tTotals['submitted'] }}</div>
+        <div class="ex-ops-sub">{{ $sessSum ? ($sessSum['writing'] . ($topSessElapsed ? ' unconfirmed exits (ended)' : ' currently writing')) : (($metrics['approved'] ?? 0) . ' cumulative approved') }}</div>
     </div>
     <div class="ex-ops-cell">
-        <div class="ex-ops-label">{{ $sessSum ? 'Scripts Submitted' : 'Verified Scans Today' }}</div>
-        <div class="ex-ops-val" style="color:var(--emerald)">{{ $sessSum ? $sessSum['submitted'] : ($metrics['today'] ?? 0) }}</div>
-        <div class="ex-ops-sub">{{ $sessSum ? ($sessSum['absent'] . ' not checked in yet') : (($metrics['approved'] ?? 0) . ' verified total') }}</div>
-    </div>
-    <div class="ex-ops-cell">
-        <div class="ex-ops-label">Total Scans</div>
-        <div class="ex-ops-val">{{ $metrics['today'] ?? 0 }} <span style="font-size:12px;font-weight:600;color:var(--ink-3)">today</span></div>
-        <div class="ex-ops-sub">{{ $metrics['total'] ?? 0 }} cumulative · {{ $metrics['duplicate'] ?? 0 }} duplicate · {{ $metrics['rejected'] ?? 0 }} rejected</div>
+        <div class="ex-ops-label">Scans &amp; Exceptions</div>
+        <div class="ex-ops-val">{{ $metrics['today'] ?? 0 }} <span style="font-size:11.5px;font-weight:700;color:var(--ink-3)">today</span></div>
+        <div class="ex-ops-sub">{{ $metrics['duplicate'] ?? 0 }} repeat &middot; {{ $metrics['rejected'] ?? 0 }} rejected</div>
     </div>
 </div>
 
@@ -175,19 +200,21 @@
 @php
     $activeState = $activeTimetable['operational_state'] ?? null;
     $activeClassification = $activeTimetable['scan_classification'] ?? null;
+    $activeRelative = $activeTimeStatus?->relative_label ?? ($activeTimetable['relative_label'] ?? null);
+    $activeElapsed = $activeTimeStatus?->hasElapsed() ?? ($activeState === 'ended');
 @endphp
 <div id="activeSessBanner" class="sess-banner active" style="border-left: 5px solid @if($activeState === 'early_scanning') var(--navy) @elseif($activeState === 'late_scanning') var(--amber) @elseif($activeState === 'in_progress') var(--emerald) @else var(--red) @endif">
     <div style="min-width:0;flex:1">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
-            <div class="sess-banner-label">Session Active &mdash; <span id="sessionElapsed">computing elapsed time&hellip;</span></div>
+            <div class="sess-banner-label">{{ $activeElapsed ? 'Window Ended (Close Session)' : 'Session Active' }} &mdash; <span id="sessionElapsed">computing elapsed time&hellip;</span></div>
             @if($activeState === 'early_scanning')
-                <span class="ex-badge" style="background:rgba(51,71,95,.12);color:var(--navy);border:1px solid rgba(51,71,95,.25);font-size:11px;font-weight:700">Early Scanning Mode: Student Entry / Check-in</span>
+                <span class="ex-badge" style="background:rgba(51,71,95,.12);color:var(--navy);border:1px solid rgba(51,71,95,.25);font-size:11px;font-weight:700">{{ $activeRelative ?: 'Early Scanning Mode: Entry / Check-in' }}</span>
             @elseif($activeState === 'in_progress')
-                <span class="ex-badge" style="background:rgba(85,117,101,.13);color:var(--emerald);border:1px solid rgba(85,117,101,.28);font-size:11px;font-weight:700">In Progress: Regular Entry &amp; Departure</span>
+                <span class="ex-badge" style="background:rgba(85,117,101,.13);color:var(--emerald);border:1px solid rgba(85,117,101,.28);font-size:11px;font-weight:700">{{ $activeRelative ?: 'In Progress: Entry & Departure' }}</span>
             @elseif($activeState === 'late_scanning')
-                <span class="ex-badge" style="background:rgba(166,118,59,.13);color:var(--amber);border:1px solid rgba(166,118,59,.28);font-size:11px;font-weight:700">Late Scanning Mode: Departure &amp; Submission Only</span>
-            @elseif($activeState === 'ended')
-                <span class="ex-badge" style="background:rgba(138,91,91,.13);color:var(--red);border:1px solid rgba(138,91,91,.28);font-size:11px;font-weight:700">Scanning Window Closed</span>
+                <span class="ex-badge" style="background:rgba(166,118,59,.13);color:var(--amber);border:1px solid rgba(166,118,59,.28);font-size:11px;font-weight:700">{{ $activeRelative ?: 'Departure Grace: Exit Only' }}</span>
+            @elseif($activeElapsed)
+                <span class="ex-badge" style="background:rgba(138,91,91,.13);color:var(--red);border:1px solid rgba(138,91,91,.28);font-size:11px;font-weight:700">{{ $activeRelative ?: 'Scanning Window Closed' }}</span>
             @endif
         </div>
         <div class="sess-banner-course">{{ $activeTimetable['course_code'] }} &mdash; {{ $activeTimetable['course_title'] }}</div>
@@ -206,12 +233,16 @@
         @if($sessSum)
             <div class="sess-att-pills">
                 <span class="sess-att-pill">Eligible: {{ $sessSum['eligible'] }}</span>
-                <span class="sess-att-pill" style="color:var(--navy)">Checked In: {{ $sessSum['checked_in'] }}</span>
-                <span class="sess-att-pill" style="color:var(--amber)">Writing: {{ $sessSum['writing'] }}</span>
+                <span class="sess-att-pill" style="color:var(--navy)">{{ $activeElapsed ? 'Was Present' : 'Checked In' }}: {{ $sessSum['checked_in'] }}</span>
+                <span class="sess-att-pill" style="color:var(--amber)">{{ $activeElapsed ? 'Was Writing (No Exit)' : 'Writing' }}: {{ $sessSum['writing'] }}</span>
                 <span class="sess-att-pill" style="color:var(--emerald)">Submitted: {{ $sessSum['submitted'] }}</span>
             </div>
         @endif
-        @if($activeState === 'late_scanning')
+        @if($activeElapsed)
+            <div style="margin-top:6px;font-size:12px;font-weight:700;color:var(--red);background:rgba(138,91,91,.09);padding:6px 10px;border-radius:6px;border:1px solid rgba(138,91,91,.24)">
+                Operational window has ended. Scanning is closed; please end this session so it transitions cleanly to Session Audits.
+            </div>
+        @elseif($activeState === 'late_scanning')
             <div style="margin-top:6px;font-size:12px;font-weight:700;color:var(--amber);background:rgba(166,118,59,.1);padding:6px 10px;border-radius:6px;border:1px solid rgba(166,118,59,.24)">
                 Notice: Regular entry is closed. Only departure scans for students who checked in earlier are permitted. New student entry is disabled.
             </div>
@@ -302,18 +333,40 @@
         </div>
         <div class="recent-scan-list" aria-label="Recent scans">
             <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
-                <h3 style="margin:0;font-size:14px">Recent Scans</h3>
-                <a class="ex-action secondary" href="{{ route('examiner.scan-history') }}">View all</a>
+                <h3 style="margin:0;font-size:14px;font-weight:900">Recent Scans <span id="recentCountChip" style="font-size:11px;color:var(--ink-3);font-weight:700">({{ count($recentRows ?? []) }})</span></h3>
+                <a class="ex-action secondary" href="{{ route('examiner.scan-history') }}" style="min-height:28px;padding:0 10px;font-size:11.5px">Full History &rarr;</a>
             </div>
+            <div class="rs-filter-row" role="group" aria-label="Filter recent scans">
+                <button type="button" class="rs-pill active" data-rs-filter="all">All</button>
+                <button type="button" class="rs-pill" data-rs-filter="exceptions">Exceptions</button>
+                <button type="button" class="rs-pill" data-rs-filter="entry">Entry</button>
+                <button type="button" class="rs-pill" data-rs-filter="exit">Exit</button>
+            </div>
+            <input type="search" id="rsSearchInput" class="rs-search" placeholder="Search name, matric, or course..." aria-label="Filter recent scans">
+            @if(!empty($recentExceptions))
+                <div style="padding:8px 10px;border:1px solid rgba(138,91,91,.24);border-left:3px solid var(--red);border-radius:8px;background:rgba(138,91,91,.045);font-size:11.5px;color:var(--ink-2)">
+                    <strong style="color:var(--red);display:block;margin-bottom:2px">{{ count($recentExceptions) }} Recent Exception{{ count($recentExceptions) === 1 ? '' : 's' }}</strong>
+                    @foreach(array_slice($recentExceptions, 0, 2) as $exc)
+                        <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+                            <a href="{{ $exc['detail_url'] }}" style="color:var(--ink);font-weight:700;text-decoration:none">{{ $exc['student'] }}</a>
+                            ({{ $exc['course_code'] ?? 'Pass' }}) &mdash; {{ $exc['rejection_reason'] ? ucwords(str_replace('_', ' ', $exc['rejection_reason'])) : ($exc['direction_label'] ?? $exc['decision']) }}
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+            <div class="rs-feed" id="recentScanList">
             @forelse(($recentRows ?? []) as $row)
                 @php
                     $photoPath = $row['profile_photo_path'] ?? null;
                     $photoUrl = $photoPath ? '/photo-thumb/' . ltrim($photoPath, '/') : null;
                     $initials = strtoupper(substr($row['student'] ?? 'ST', 0, 2));
                     $dec = strtoupper((string) ($row['decision'] ?? 'REJECTED'));
+                    $dir = strtolower((string) ($row['direction'] ?? ''));
+                    $cardState = in_array($dec, ['APPROVED', 'SUBMITTED'], true)
+                        ? 'is-approved'
+                        : (in_array($dec, ['DUPLICATE', 'ALREADY_SUBMITTED'], true) ? 'is-duplicate' : 'is-rejected');
                     $outcomePrefix = match($dec) {
-                        'APPROVED' => '&#10003; ',
-                        'SUBMITTED' => '&#10003; ',
+                        'APPROVED', 'SUBMITTED' => '&#10003; ',
                         'DUPLICATE', 'ALREADY_SUBMITTED' => '&#9888; ',
                         default => '&#10005; ',
                     };
@@ -321,12 +374,19 @@
                         'DUPLICATE' => 'ALREADY USED',
                         'APPROVED' => 'VERIFIED',
                         'SUBMITTED' => 'EXIT VERIFIED',
+                        'ALREADY_SUBMITTED' => 'ALREADY SUBMITTED',
                         default => $dec,
                     };
+                    $dirText = $row['direction_label'] ?? ($dir === 'exit' ? 'Exit / Submission' : ($dir === 'entry' ? 'Entry / Check-in' : ''));
+                    $rejReason = ! empty($row['rejection_reason']) ? ucwords(str_replace('_', ' ', (string) $row['rejection_reason'])) : null;
+                    $searchBlob = strtolower(trim(($row['student'] ?? '') . ' ' . ($row['matric_no'] ?? '') . ' ' . ($row['course_code'] ?? '') . ' ' . ($row['examination_reference'] ?? '')));
                 @endphp
-                <article class="recent-scan-item">
-                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-                        <div style="position:relative;width:30px;height:30px;border-radius:8px;background:var(--bg-2);border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2);flex-shrink:0">
+                <article class="recent-scan-item {{ $cardState }}"
+                         data-decision="{{ $dec }}"
+                         data-direction="{{ $dir }}"
+                         data-search="{{ $searchBlob }}">
+                    <div style="display:flex;align-items:center;gap:9px">
+                        <div style="position:relative;width:32px;height:32px;border-radius:8px;background:var(--bg-2);border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2);flex-shrink:0">
                             <span>{{ $initials }}</span>
                             @if($photoUrl)
                                 <img src="{{ $photoUrl }}" alt="{{ $row['student'] }}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">
@@ -335,30 +395,35 @@
                         <div style="min-width:0;flex:1">
                             <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px">{{ $row['student'] ?? 'Student unavailable' }}</strong>
                             <div class="recent-scan-meta mono" style="font-size:11px">
-                                {{ $row['matric_no'] ?? 'No matric' }}@if(!empty($row['course_code'])) &middot; {{ $row['course_code'] }}@endif
+                                {{ $row['matric_no'] ?? 'No matric' }}@if(!empty($row['course_code'])) &middot; {{ $row['course_code'] }}@endif @if(!empty($row['examination_reference'])) &middot; {{ $row['examination_reference'] }}@endif
                             </div>
                         </div>
                     </div>
-                    <div class="recent-scan-top" style="margin-top:2px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                        <span class="ex-badge {{ $dec }}">{!! $outcomePrefix !!}{{ $outcomeText }}</span>
-                        @if(!empty($row['scan_classification']))
-                            <span class="ex-badge" style="font-size:9px;font-weight:700;
-                                @if($row['scan_classification'] === 'early_scan') background:rgba(51,71,95,.1);color:var(--navy);
-                                @elseif($row['scan_classification'] === 'regular_scan') background:rgba(85,117,101,.13);color:var(--emerald);
-                                @elseif($row['scan_classification'] === 'late_scan') background:rgba(166,118,59,.13);color:var(--amber);
-                                @else background:var(--bg-2);color:var(--ink-3); @endif">
-                                {{ ucwords(str_replace('_', ' ', $row['scan_classification'])) }}
-                            </span>
+                    <div class="recent-scan-top">
+                        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+                            <span class="ex-badge {{ $dec }}">{!! $outcomePrefix !!}{{ $outcomeText }}</span>
+                            @if($dirText)
+                                <span class="rs-dir-pill {{ $dir === 'exit' ? 'exit' : ($dir === 'entry' ? 'entry' : '') }}">{{ $dirText }}</span>
+                            @endif
+                        </div>
+                        <span class="recent-scan-meta mono" style="font-size:10.5px">{{ $row['time'] ?? 'No time' }}</span>
+                    </div>
+                    @if($rejReason)
+                        <div style="font-size:11.5px;color:var(--red);font-weight:700">Reason: {{ $rejReason }}</div>
+                    @endif
+                    <div style="display:flex;gap:6px;flex-wrap:wrap">
+                        @if(! empty($row['detail_url']))
+                            <a class="ex-action secondary" href="{{ $row['detail_url'] }}" style="min-height:26px;padding:0 8px;font-size:11px">Inspect</a>
+                        @endif
+                        @if(! empty($row['student_url']))
+                            <a class="ex-action secondary" href="{{ $row['student_url'] }}" style="min-height:26px;padding:0 8px;font-size:11px">Candidate</a>
                         @endif
                     </div>
-                    <div class="recent-scan-meta mono" style="margin-top:4px">{{ $row['time'] ?? 'No time' }}</div>
-                    @if(! empty($row['detail_url']))
-                        <a class="ex-action secondary" href="{{ $row['detail_url'] }}" style="justify-self:start;margin-top:6px;min-height:26px;padding:0 8px;font-size:11px">Inspect</a>
-                    @endif
                 </article>
             @empty
-                <p class="ex-empty">No recent scans yet.</p>
+                <p class="ex-empty" id="recentEmptyState">No recent scans yet.</p>
             @endforelse
+            </div>
         </div>
     </aside>
 </div>
@@ -436,62 +501,71 @@
     </article>
 </div>
 
-{{-- Today's Assessments --}}
+{{-- Today's Assessments (Grouped by Examination Arrangement) --}}
 @if(($todaysExams ?? collect())->isNotEmpty())
-<section style="margin-top:20px">
+<section style="margin-top:22px">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
-        <h2 style="margin:0;font-size:15px;font-weight:900;color:var(--ink)">Today's Assessments</h2>
-        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}">Open Schedule</a>
+        <h2 style="margin:0;font-size:15px;font-weight:900;color:var(--ink)">Today's Examination Papers</h2>
+        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}">Open Today's Schedule</a>
     </div>
-    <div style="display:grid;gap:9px">
-        @foreach($todaysExams as $exam)
-            @php
-                $isActive = ($activeTimetableId ?? null) == $exam->id;
-                $typeLabel = match($exam->assessment_type ?? 'exam') {
-                    'test'   => 'Test',
-                    'makeup' => 'Make-up',
-                    default  => 'Exam',
-                };
-                $typeColour = match($exam->assessment_type ?? 'exam') {
-                    'test'   => 'color:var(--emerald);background:rgba(85,117,101,.11)',
-                    'makeup' => 'color:var(--amber);background:rgba(166,118,59,.11)',
-                    default  => 'color:var(--navy);background:rgba(51,71,95,.09)',
-                };
-                $timeStr = substr($exam->start_time ?? '', 0, 5) . ($exam->end_time ? ' – ' . substr($exam->end_time, 0, 5) : '');
-                $ttStat = ($attendanceStatsByTimetable ?? [])[$exam->id] ?? ['enrolled' => 0, 'checked_in' => 0, 'submitted' => 0];
-                $scanCount = (int) (($scanCountsByTimetable ?? collect())->get($exam->id, 0));
-                $canStartNow = isset($exam->time_status) && $exam->time_status->can_start_session;
-            @endphp
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid {{ $isActive ? 'rgba(85,117,101,.34)' : 'var(--line)' }};border-radius:12px;background:{{ $isActive ? 'rgba(85,117,101,.06)' : '#fff' }}">
-                <div style="flex:1;min-width:200px">
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px">
-                        <strong style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:900;color:var(--navy)">{{ $exam->course_code }}</strong>
-                        <span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;{{ $typeColour }}">{{ $typeLabel }}</span>
-                        @if(!empty($exam->examination_title))
-                            <span style="font-size:10.5px;font-weight:700;color:var(--ink-3)">{{ $exam->examination_reference ? $exam->examination_reference . ' · ' : '' }}{{ $exam->examination_title }}</span>
+    @php $dashTodayGroups = $todaysExams->groupBy(fn ($e) => !empty($e->examination_id) ? ('exam_' . $e->examination_id) : 'standalone'); @endphp
+    <div style="display:grid;gap:14px">
+        @foreach($dashTodayGroups as $dtKey => $dtItems)
+            @php $dtFirst = $dtItems->first(); @endphp
+            <div style="background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden">
+                <div style="padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                    <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                        @if($dtKey !== 'standalone')
+                            @if(!empty($dtFirst->examination_reference))
+                                <span class="mono" style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:5px;background:rgba(51,71,95,.09);color:var(--navy)">{{ $dtFirst->examination_reference }}</span>
+                            @endif
+                            <strong style="font-size:13px;color:var(--ink)">{{ $dtFirst->examination_title ?? 'Examination' }}</strong>
+                        @else
+                            <strong style="font-size:13px;color:var(--ink)">Standalone Papers Today</strong>
                         @endif
-                        @if($isActive)<span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;color:var(--emerald);background:rgba(85,117,101,.12)">&#9679; ACTIVE</span>@endif
-                        @if(isset($exam->time_status))<span style="font-size:11px;font-weight:700;color:var(--ink-3)">{{ $exam->time_status->badge_label }}</span>@endif
                     </div>
-                    <div style="font-size:12px;font-weight:700;color:var(--ink);margin-bottom:2px">{{ $exam->course_title ?? 'Assessment' }}</div>
-                    <div style="font-size:11px;color:var(--ink-3)">
-                        {{ $timeStr }} &middot; {{ $exam->venue }}
-                        &middot; {{ $ttStat['enrolled'] }} eligible &middot; {{ $ttStat['checked_in'] }} checked in &middot; {{ $ttStat['submitted'] }} submitted
+                    <span style="font-size:11px;color:var(--ink-3)">{{ $dtItems->count() }} paper{{ $dtItems->count() === 1 ? '' : 's' }}</span>
+                </div>
+                @foreach($dtItems as $exam)
+                    @php
+                        $isActive = ($activeTimetableId ?? null) == $exam->id;
+                        $typeLabel = match($exam->assessment_type ?? 'exam') { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
+                        $timeStr = substr($exam->start_time ?? '', 0, 5) . ($exam->end_time ? ' – ' . substr($exam->end_time, 0, 5) : '');
+                        $ttStat = ($attendanceStatsByTimetable ?? [])[$exam->id] ?? ['enrolled' => 0, 'checked_in' => 0, 'submitted' => 0];
+                        $scanCount = (int) (($scanCountsByTimetable ?? collect())->get($exam->id, 0));
+                        $canStartNow = isset($exam->time_status) && $exam->time_status->can_start_session;
+                        $remCount = $ttStat['enrolled'] > 0 ? max(0, $ttStat['enrolled'] - $ttStat['checked_in']) : 0;
+                    @endphp
+                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--line);{{ $isActive ? 'background:rgba(85,117,101,.05);box-shadow:inset 3px 0 0 var(--emerald)' : '' }}">
+                        <div style="flex:1;min-width:200px">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px">
+                                <strong class="mono" style="font-size:13.5px;font-weight:900;color:var(--navy)">{{ $exam->course_code }}</strong>
+                                <span style="font-size:10.5px;font-weight:700;color:var(--ink-4)">{{ $typeLabel }}</span>
+                                @if($isActive)<span class="ex-badge APPROVED" style="font-size:9.5px;padding:2px 7px">&#9679; Active</span>@endif
+                                @if(isset($exam->time_status))<span style="font-size:11px;font-weight:700;color:{{ $exam->time_status->isOperational() ? 'var(--emerald)' : ($exam->time_status->isHistorical() ? 'var(--ink-4)' : 'var(--ink-3)') }}">&middot; {{ $exam->time_status->relative_label ?: $exam->time_status->badge_label }}</span>@endif
+                            </div>
+                            <div style="font-size:12.5px;font-weight:700;color:var(--ink);margin-bottom:2px">{{ $exam->course_title ?? 'Assessment' }}</div>
+                            <div style="font-size:11.5px;color:var(--ink-3)">
+                                {{ $timeStr }} &middot; {{ $exam->venue }}
+                                &middot; <strong>{{ $ttStat['checked_in'] }}/{{ $ttStat['enrolled'] }}</strong> verified
+                                ({{ $remCount }} remaining) &middot; {{ $ttStat['submitted'] }} submitted
+                            </div>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">
+                            @if($scanCount > 0)
+                                <a class="ex-action secondary" href="{{ route('examiner.assessments.export', ['timetableId' => $exam->id]) }}" style="font-size:11px;min-height:32px;padding:0 10px">Export</a>
+                            @endif
+                            <a class="ex-action secondary" href="{{ route('examiner.assessments.show', $exam->id) }}" style="font-size:11px;min-height:32px;padding:0 10px">Workspace &rarr;</a>
+                            @if(!$isActive && $canStartNow)
+                                <button type="button" class="ex-action js-dash-start-sess" data-ttid="{{ $exam->id }}" style="font-size:11.5px;min-height:32px;padding:0 12px">Start Session</button>
+                            @elseif(!$isActive)
+                                <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}" style="font-size:11px;min-height:32px;padding:0 10px">Today's Exams</a>
+                            @else
+                                <span style="font-size:11px;font-weight:800;color:var(--emerald)">Scanning Active</span>
+                            @endif
+                        </div>
                     </div>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0">
-                    @if($scanCount > 0)
-                        <a class="ex-action secondary" href="{{ route('examiner.assessments.export', ['timetableId' => $exam->id]) }}" style="font-size:11px;min-height:32px;padding:0 10px">Export</a>
-                    @endif
-                    <a class="ex-action secondary" href="{{ route('examiner.assessments.show', $exam->id) }}" style="font-size:11px;min-height:32px;padding:0 10px">Workspace &rarr;</a>
-                    @if(!$isActive && $canStartNow)
-                        <button type="button" class="ex-action js-dash-start-sess" data-ttid="{{ $exam->id }}" style="font-size:11.5px;min-height:32px;padding:0 12px">Start Session</button>
-                    @elseif(!$isActive)
-                        <a class="ex-action secondary" href="{{ route('examiner.today-exams') }}" style="font-size:11px;min-height:32px;padding:0 10px">Today's Exams</a>
-                    @else
-                        <span style="font-size:11px;font-weight:800;color:var(--emerald)">Scanning Active</span>
-                    @endif
-                </div>
+                @endforeach
             </div>
         @endforeach
     </div>
@@ -502,7 +576,7 @@
 </section>
 @endif
 
-{{-- All Assigned Assessments (any date) --}}
+{{-- Upcoming Assigned Assessments (Grouped by Examination Arrangement) --}}
 @php
     $todayIds = ($todaysExams ?? collect())->pluck('id')->all();
     $upcomingAssigned = ($assignedAssessments ?? collect())
@@ -510,53 +584,61 @@
 @endphp
 <section style="margin-top:20px">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
-        <h2 style="margin:0;font-size:15px;font-weight:900;color:var(--ink)">Your Assigned Assessments</h2>
-        <a href="{{ route('examiner.assessments') }}" style="font-size:11px;color:var(--navy);font-weight:700;text-decoration:none">{{ ($assignedAssessments ?? collect())->count() }} assigned &middot; View directory &rarr;</a>
+        <h2 style="margin:0;font-size:15px;font-weight:900;color:var(--ink)">Upcoming &amp; Other Assigned Papers</h2>
+        <a href="{{ route('examiner.assessments') }}" style="font-size:11.5px;color:var(--navy);font-weight:700;text-decoration:none">{{ ($assignedAssessments ?? collect())->count() }} total assigned &rarr;</a>
     </div>
     @if($upcomingAssigned->isEmpty() && ($assignedAssessments ?? collect())->isEmpty())
-        <div style="padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg-2)">
-            <p style="margin:0;font-size:13px;color:var(--ink-3);line-height:1.5">No assessments have been assigned to you yet. Assessments will appear here once an admin assigns you as invigilator on the timetable.</p>
+        <div class="ex-empty">
+            <strong>No papers assigned yet</strong>
+            Assessments appear here once the examination office assigns your invigilator account.
         </div>
     @elseif($upcomingAssigned->isEmpty())
         <div style="padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg-2)">
-            <p style="margin:0;font-size:12px;color:var(--ink-3)">All your assigned assessments are shown in Today's Assessments above.</p>
+            <p style="margin:0;font-size:12px;color:var(--ink-3)">All of your assigned papers are listed in Today's Examination Papers above.</p>
         </div>
     @else
-        <div style="display:grid;gap:9px">
-            @foreach($upcomingAssigned as $exam)
-                @php
-                    $typeLabel = match($exam->assessment_type ?? 'exam') {
-                        'test'   => 'Test',
-                        'makeup' => 'Make-up',
-                        default  => 'Exam',
-                    };
-                    $typeColour = match($exam->assessment_type ?? 'exam') {
-                        'test'   => 'color:var(--emerald);background:rgba(85,117,101,.11)',
-                        'makeup' => 'color:var(--amber);background:rgba(166,118,59,.11)',
-                        default  => 'color:var(--navy);background:rgba(51,71,95,.09)',
-                    };
-                    $timeStr = substr((string)($exam->start_time ?? ''), 0, 5)
-                        . (!empty($exam->end_time) ? ' – ' . substr((string) $exam->end_time, 0, 5) : '');
-                    $dateStr = !empty($exam->exam_date)
-                        ? \Illuminate\Support\Carbon::parse($exam->exam_date)->format('D, d M Y')
-                        : 'Date not set';
-                    $studentCount = (int) ($exam->student_count ?? 0);
-                @endphp
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff">
-                    <div style="flex:1;min-width:200px">
-                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
-                            <strong style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:900;color:var(--navy)">{{ $exam->course_code ?? '—' }}</strong>
-                            <span style="padding:2px 7px;border-radius:6px;font-size:9px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;{{ $typeColour }}">{{ $typeLabel }}</span>
+        @php $dashUpGroups = $upcomingAssigned->groupBy(fn ($e) => !empty($e->examination_id) ? ('exam_' . $e->examination_id) : 'standalone'); @endphp
+        <div style="display:grid;gap:14px">
+            @foreach($dashUpGroups as $duKey => $duItems)
+                @php $duFirst = $duItems->first(); @endphp
+                <div style="background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden">
+                    <div style="padding:9px 14px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                            @if($duKey !== 'standalone')
+                                @if(!empty($duFirst->examination_reference))
+                                    <span class="mono" style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:5px;background:rgba(51,71,95,.09);color:var(--navy)">{{ $duFirst->examination_reference }}</span>
+                                @endif
+                                <strong style="font-size:13px;color:var(--ink)">{{ $duFirst->examination_title ?? 'Examination' }}</strong>
+                            @else
+                                <strong style="font-size:13px;color:var(--ink)">Standalone Assigned Papers</strong>
+                            @endif
                         </div>
-                        <div style="font-size:12px;color:var(--ink-2);font-weight:700;margin-bottom:3px;line-height:1.35">{{ $exam->course_title ?? 'Course title not set' }}</div>
-                        <div style="font-size:11px;color:var(--ink-3);line-height:1.45">
-                            {{ $dateStr }}
-                            @if($timeStr) &middot; {{ $timeStr }}@endif
-                            @if(!empty($exam->venue)) &middot; {{ $exam->venue }}@endif
-                            @if($studentCount > 0) &middot; {{ $studentCount }} eligible candidate{{ $studentCount !== 1 ? 's' : '' }}@endif
-                        </div>
+                        <span style="font-size:11px;color:var(--ink-3)">{{ $duItems->count() }} paper{{ $duItems->count() === 1 ? '' : 's' }}</span>
                     </div>
-                    <a href="{{ route('examiner.assessments.show', $exam->id) }}" class="ex-action secondary" style="min-height:32px;padding:0 12px;font-size:11.5px;flex-shrink:0">Workspace &rarr;</a>
+                    @foreach($duItems as $exam)
+                        @php
+                            $typeLabel = match($exam->assessment_type ?? 'exam') { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
+                            $timeStr = substr((string)($exam->start_time ?? ''), 0, 5) . (!empty($exam->end_time) ? ' – ' . substr((string) $exam->end_time, 0, 5) : '');
+                            $dateStr = !empty($exam->exam_date) ? \Illuminate\Support\Carbon::parse($exam->exam_date)->format('D, d M Y') : 'Date not set';
+                            $studentCount = (int) ($exam->student_count ?? 0);
+                        @endphp
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid var(--line)">
+                            <div style="flex:1;min-width:200px">
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px">
+                                    <strong class="mono" style="font-size:13px;font-weight:900;color:var(--navy)">{{ $exam->course_code ?? '—' }}</strong>
+                                    <span style="font-size:10px;font-weight:700;color:var(--ink-4)">{{ $typeLabel }}</span>
+                                </div>
+                                <div style="font-size:12px;color:var(--ink-2);font-weight:700;margin-bottom:2px">{{ $exam->course_title ?? 'Course title not set' }}</div>
+                                <div style="font-size:11px;color:var(--ink-3)">
+                                    {{ $dateStr }}
+                                    @if($timeStr) &middot; {{ $timeStr }} @endif
+                                    @if(!empty($exam->venue)) &middot; {{ $exam->venue }} @endif
+                                    @if($studentCount > 0) &middot; {{ $studentCount }} eligible @endif
+                                </div>
+                            </div>
+                            <a href="{{ route('examiner.assessments.show', $exam->id) }}" class="ex-action secondary" style="min-height:32px;padding:0 12px;font-size:11.5px;flex-shrink:0">Workspace &rarr;</a>
+                        </div>
+                    @endforeach
                 </div>
             @endforeach
         </div>
@@ -887,6 +969,7 @@
         } catch (_) {
             const result = { status: 'INVALID', display_status: 'Invalid QR', student: null, token_id: null, timestamp: new Date().toISOString(), reason: 'Invalid QR code.' };
             renderResult(result);
+            prependRecentScan(result);
             showVerificationOverlay(result);
             playResultSound(result.status);
             setState('Invalid QR code. Waiting for another QR.');
@@ -899,6 +982,7 @@
         if (!qrData || typeof qrData !== 'object' || !requiredFields.every((field) => qrData[field])) {
             const result = { status: 'INVALID', display_status: 'Invalid QR', student: null, timestamp: new Date().toISOString(), reason: 'Invalid QR code.' };
             renderResult(result);
+            prependRecentScan(result);
             showVerificationOverlay(result);
             playResultSound(result.status);
             setState('Invalid QR code. Waiting for another QR.');
@@ -945,6 +1029,7 @@
                 result.reason = result.message || result.reason || 'Verification could not be completed.';
             }
             renderResult(result);
+            prependRecentScan(result);
             showVerificationOverlay(result);
             playResultSound(result.status);
             setState(result.reason || 'Verification complete. Close the result to scan another QR.');
@@ -981,30 +1066,148 @@
     }
     function renderResult(result) {
         const status = normalizeStatus(result.status);
+        const theme = statusTheme(status);
         const label = result.display_status || decisionLabel(status);
         const prefix = decisionPrefix(status);
         const student = result.student || {};
         const access = result.exam_access || {};
-        const detailLink = result.detail_url
-            ? `<div style="margin-top:12px"><a class="ex-action secondary" href="${result.detail_url}">Inspect Record</a></div>`
-            : '';
+        const dirLabel = result.direction_label || '';
+        const actionMsg = status === 'APPROVED'
+            ? 'Allow student entry into hall.'
+            : (status === 'SUBMITTED'
+                ? 'Script submission confirmed — exit permitted.'
+                : (status === 'ALREADY_SUBMITTED'
+                    ? 'Already submitted earlier — no action needed.'
+                    : (status === 'DUPLICATE'
+                        ? 'Already used pass — do not allow duplicate entry.'
+                        : (result.message || friendlyAction(result.reason || '')))));
+        const src = photoUrl(student.profile_photo_path);
+        const initials = initialsFromName(student.full_name || 'Student');
+        const links = [
+            result.detail_url ? `<a class="ex-action secondary" href="${escapeHtml(result.detail_url)}" style="min-height:30px;padding:0 10px;font-size:11.5px">Inspect Record</a>` : '',
+            result.student_url ? `<a class="ex-action secondary" href="${escapeHtml(result.student_url)}" style="min-height:30px;padding:0 10px;font-size:11.5px">Candidate</a>` : '',
+        ].filter(Boolean).join('');
+
         latestResult.innerHTML = `
-            <div class="ex-record">
+            <div class="lr-card ${theme}">
                 <div class="ex-record-top">
-                    <strong>${escapeHtml(prefix + label)}</strong>
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                        <div style="position:relative;width:34px;height:34px;border-radius:8px;background:var(--bg-2);border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;font-size:11px;font-weight:800;flex-shrink:0">
+                            <span>${escapeHtml(initials)}</span>
+                            ${src ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(student.full_name || 'Student')}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">` : ''}
+                        </div>
+                        <strong style="font-size:15px">${escapeHtml(prefix + label)}</strong>
+                    </div>
                     <span class="ex-badge ${status}">${escapeHtml(prefix + label)}</span>
                 </div>
+                <div class="lr-directive">${escapeHtml(actionMsg)}</div>
                 <div class="result-grid">
                     <div><span>Student</span><b>${escapeHtml(student.full_name || 'Student unavailable')}</b></div>
                     <div><span>Matric</span><b class="ex-mono">${escapeHtml(student.matric_no || 'Unavailable')}</b></div>
-                    <div><span>Course</span><b>${escapeHtml(access.course_code || 'Not assigned yet')}</b></div>
-                    <div><span>Venue</span><b>${escapeHtml(access.venue || 'Not assigned yet')}</b></div>
-                    <div><span>Scans</span><b>${result.scan_count || 0}</b></div>
-                    <div><span>Time</span><b>${new Date(result.timestamp || Date.now()).toLocaleString()}</b></div>
+                    <div><span>Course / Exam</span><b>${escapeHtml([access.course_code, result.examination_reference].filter(Boolean).join(' · ') || 'Not assigned')}</b></div>
+                    <div><span>Direction</span><b>${escapeHtml(dirLabel || 'Scan')}</b></div>
+                    <div><span>Venue</span><b>${escapeHtml(access.venue || 'Not assigned')}</b></div>
+                    <div><span>Time</span><b class="ex-mono">${escapeHtml(result.time_lagos || new Date(result.timestamp || Date.now()).toLocaleTimeString())}</b></div>
                 </div>
-                ${detailLink}
+                ${links ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">${links}</div>` : ''}
             </div>`;
     }
+
+    function prependRecentScan(result) {
+        const list = document.getElementById('recentScanList');
+        if (!list) return;
+        const empty = document.getElementById('recentEmptyState');
+        if (empty) empty.remove();
+
+        const dec = normalizeStatus(result.status);
+        const dir = String(result.direction || '').toLowerCase();
+        const student = result.student || {};
+        const access = result.exam_access || {};
+        const name = student.full_name || 'Student unavailable';
+        const matric = student.matric_no || 'No matric';
+        const course = access.course_code || '';
+        const examRef = result.examination_reference || '';
+        const cardState = (dec === 'APPROVED' || dec === 'SUBMITTED')
+            ? 'is-approved'
+            : ((dec === 'DUPLICATE' || dec === 'ALREADY_SUBMITTED') ? 'is-duplicate' : 'is-rejected');
+        const outcomePrefix = decisionPrefix(dec);
+        const outcomeText = dec === 'DUPLICATE' ? 'ALREADY USED' : (dec === 'APPROVED' ? 'VERIFIED' : (dec === 'SUBMITTED' ? 'EXIT VERIFIED' : dec));
+        const src = photoUrl(student.profile_photo_path);
+        const initials = initialsFromName(name);
+        const rejText = (dec === 'REJECTED' && result.reason)
+            ? `<div style="font-size:11.5px;color:var(--red);font-weight:700">Reason: ${escapeHtml(String(result.reason).replace(/_/g, ' '))}</div>`
+            : '';
+
+        const article = document.createElement('article');
+        article.className = `recent-scan-item ${cardState}`;
+        article.dataset.decision = dec;
+        article.dataset.direction = dir;
+        article.dataset.search = `${name} ${matric} ${course} ${examRef}`.toLowerCase();
+        article.innerHTML = `
+            <div style="display:flex;align-items:center;gap:9px">
+                <div style="position:relative;width:32px;height:32px;border-radius:8px;background:var(--bg-2);border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;font-size:10px;font-weight:800;color:var(--ink-2);flex-shrink:0">
+                    <span>${escapeHtml(initials)}</span>
+                    ${src ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.style.display='none'">` : ''}
+                </div>
+                <div style="min-width:0;flex:1">
+                    <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px">${escapeHtml(name)}</strong>
+                    <div class="recent-scan-meta mono" style="font-size:11px">${escapeHtml(matric)}${course ? ' · ' + escapeHtml(course) : ''}${examRef ? ' · ' + escapeHtml(examRef) : ''}</div>
+                </div>
+            </div>
+            <div class="recent-scan-top">
+                <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+                    <span class="ex-badge ${escapeHtml(dec)}">${escapeHtml(outcomePrefix + outcomeText)}</span>
+                    ${result.direction_label ? `<span class="rs-dir-pill ${dir === 'exit' ? 'exit' : (dir === 'entry' ? 'entry' : '')}">${escapeHtml(result.direction_label)}</span>` : ''}
+                </div>
+                <span class="recent-scan-meta mono" style="font-size:10.5px">${escapeHtml(result.time_lagos || 'Just now')}</span>
+            </div>
+            ${rejText}
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+                ${result.detail_url ? `<a class="ex-action secondary" href="${escapeHtml(result.detail_url)}" style="min-height:26px;padding:0 8px;font-size:11px">Inspect</a>` : ''}
+                ${result.student_url ? `<a class="ex-action secondary" href="${escapeHtml(result.student_url)}" style="min-height:26px;padding:0 8px;font-size:11px">Candidate</a>` : ''}
+            </div>`;
+        list.prepend(article);
+        const cards = list.querySelectorAll('.recent-scan-item');
+        if (cards.length > 12) {
+            for (let i = 12; i < cards.length; i++) cards[i].remove();
+        }
+        applyRecentScanFilters();
+    }
+
+    function applyRecentScanFilters() {
+        const list = document.getElementById('recentScanList');
+        if (!list) return;
+        const activeBtn = document.querySelector('.rs-pill.active');
+        const mode = activeBtn ? activeBtn.dataset.rsFilter : 'all';
+        const q = (document.getElementById('rsSearchInput')?.value || '').trim().toLowerCase();
+        let visibleCount = 0;
+
+        list.querySelectorAll('.recent-scan-item').forEach((card) => {
+            const dec = (card.dataset.decision || '').toUpperCase();
+            const dir = (card.dataset.direction || '').toLowerCase();
+            const blob = card.dataset.search || '';
+            let matchMode = true;
+            if (mode === 'exceptions') matchMode = ['REJECTED', 'DUPLICATE', 'ALREADY_SUBMITTED'].includes(dec);
+            else if (mode === 'entry') matchMode = dir === 'entry';
+            else if (mode === 'exit') matchMode = dir === 'exit';
+
+            const matchSearch = !q || blob.includes(q);
+            const show = matchMode && matchSearch;
+            card.hidden = !show;
+            if (show) visibleCount++;
+        });
+        const chip = document.getElementById('recentCountChip');
+        if (chip) chip.textContent = `(${visibleCount})`;
+    }
+
+    document.querySelectorAll('.rs-pill').forEach((pill) => {
+        pill.addEventListener('click', () => {
+            document.querySelectorAll('.rs-pill').forEach((p) => p.classList.remove('active'));
+            pill.classList.add('active');
+            applyRecentScanFilters();
+        });
+    });
+    document.getElementById('rsSearchInput')?.addEventListener('input', applyRecentScanFilters);
     function showVerificationOverlay(result) {
         const status = normalizeStatus(result.status);
         const label = result.display_status || decisionLabel(status);

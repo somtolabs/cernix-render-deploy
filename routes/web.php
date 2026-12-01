@@ -152,6 +152,7 @@ Route::patch('/admin/settings/fees', [AdminWebController::class, 'settingsFeesUp
 Route::patch('/admin/settings/live-phase', [AdminWebController::class, 'settingsLivePhaseUpdate'])->name('admin.settings.live-phase.update');
 Route::patch('/admin/settings/demo-mode', [AdminWebController::class, 'settingsDemoUpdate'])->name('admin.settings.demo.update');
 Route::post('/admin/settings/branding', [AdminWebController::class, 'settingsBrandingUpdate'])->name('admin.settings.branding.update');
+Route::post('/admin/sessions', [AdminWebController::class, 'sessionEstablish'])->name('admin.sessions.establish');
 Route::patch('/admin/sessions/{session}/activate', [AdminWebController::class, 'sessionActivate'])->name('admin.sessions.activate');
 Route::patch('/admin/sessions/{session}/close', [AdminWebController::class, 'sessionClose'])->name('admin.sessions.close');
 Route::patch('/admin/sessions/{session}/update', [AdminWebController::class, 'sessionUpdate'])->name('admin.sessions.update');

@@ -1,7 +1,7 @@
-# CERNIX Secure Exam Verification System
+# SAVES Secure Exam Verification System
 ## Simple Project Summary and System Flow
 
-**Project Name:** CERNIX Secure Exam Verification System  
+**Project Name:** SAVES — Secure Examination Verification System
 **Student Name:** Agwunobi Somtochukwu Bright  
 **Matric Number:** 220404008  
 **Department:** Computer Science  
@@ -11,9 +11,9 @@
 
 ## 1. Project Overview
 
-CERNIX is a secure exam verification system designed to reduce exam impersonation and unauthorized entry into examination halls.
+SAVES is a secure examination verification system designed to reduce exam impersonation and unauthorized entry into examination halls.
 
-Instead of relying only on manual checking, CERNIX uses student registration, payment verification, course-specific QR exam passes, and examiner scanning to confirm whether a student is allowed to enter a particular exam.
+Instead of relying only on manual checking, SAVES uses official student registry onboarding, examination-level or session payment verification, independent course-specific QR Access IDs, and examiner scanning to confirm whether a student is allowed to enter a particular examination paper.
 
 The system allows:
 
@@ -158,21 +158,16 @@ Use QR At Exam Hall
 
 ---
 
-## 6. Payment / RRR Logic
+## 6. Examination Arrangements & Shared Payment / RRR Logic
 
-RRR/payment is session-level, not course-level.
+SAVES distinguishes between an **overall examination arrangement** and **individual course papers**:
 
-This means the student does not need to enter a different RRR for every course. One verified payment clears the student for the active exam session.
+- **Overall Examination Arrangement:** Holds shared examination identification (`reference_code`, title, category), optional Remita RRR or fee configuration (`shared_rrr_reference`, `remita_service_type_id`, `expected_fee_amount`, `payment_required`), and optional default venue/schedule/examiner values.
+- **Individual Examination Papers:** Each course assessment (`CSC 401`, `CSC 403`, `CSC 405`) preserves its own independent date, time, hall/venue, assigned examiner, confirmed candidate register, attendance log, and course-specific QR Access ID.
 
-### Meaning
+When a shared Remita RRR or fee clearance applies to the overall examination, the administrator configures it once at the examination level rather than repeatedly per course. Individual course QR Access IDs remain strictly isolated per course.
 
-- school fees/payment is done once for a session
-- one verified RRR clears the student for the session
-- the student should not enter a new RRR for every course
-- courses only determine which QR passes can be generated
-- payment does not belong to individual courses
-
-> **Important:** Payment is verified once per session, but QR passes are generated per course.
+> **Important:** Payment clearance may apply once per examination or session, but QR Access IDs are always generated and verified individually per course paper.
 
 ### Payment flow diagram
 
@@ -482,7 +477,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    Student[Student] --> System[CERNIX System]
+    Student[Student] --> System[SAVES System]
     Examiner[Examiner] --> System
     Admin[Admin] --> System
     SuperAdmin[Super Admin] --> System
@@ -525,8 +520,6 @@ Super admins can oversee higher-level settings, control center features, risk/au
 
 ## 18. Simple Conclusion
 
-CERNIX is a secure exam verification system that improves the way students are checked before entering an exam hall. It combines registration, payment verification, course-specific QR passes, examiner scanning, and admin monitoring into one system.
+SAVES is a secure examination verification system that improves the way students are checked before entering an examination hall. It combines registry-backed student onboarding, examination-level fee configuration, confirmed course registers, course-specific QR Access IDs, examiner hall scanning, and admin monitoring into one unified institutional platform.
 
-The project was improved step by step to make the flow more realistic, especially by separating registration from payment, making RRR session-level, making QR passes course-specific, and improving the design of student identity display.
-
-Overall, CERNIX provides a clearer, safer, and more reliable way to manage exam entry than a fully manual process.
+Overall, SAVES provides a clearer, faster, and auditable way to manage examination admission and script submission tracking.

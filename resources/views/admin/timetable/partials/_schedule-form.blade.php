@@ -127,29 +127,31 @@
                             </div>
                         @endif
 
+                        @php
+                            $boundSessionObj = $sessions->firstWhere('session_id', (int) $defaultSessionId) ?? $activeSession ?? $sessions->first();
+                        @endphp
                         <div class="tt-field tt-col-6">
-                            <label>Academic Session <span class="req">*</span></label>
-                            <select name="exam_session_id" id="fieldSessionId" required>
-                                @foreach($sessions as $session)
-                                    <option value="{{ $session->session_id }}" @selected((string)$defaultSessionId === (string)$session->session_id)>
-                                        {{ $session->semester }} &mdash; {{ $session->academic_year }}@if($session->is_active) (Active)@endif
-                                    </option>
-                                @endforeach
-                            </select>
+                            <label>Academic Session</label>
+                            <input type="hidden" name="exam_session_id" id="fieldSessionId" value="{{ $boundSessionObj->session_id ?? $defaultSessionId }}">
+                            <div style="min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);font-size:13px;font-weight:700;color:var(--ink)">
+                                <span>{{ $boundSessionObj ? ($boundSessionObj->semester . ' — ' . $boundSessionObj->academic_year) : 'Not Established' }}</span>
+                                <span class="admin-status {{ ($boundSessionObj->is_active ?? false) ? 'green' : 'neutral' }}" style="font-size:10px">{{ ($boundSessionObj->is_active ?? false) ? 'Protected' : 'Historical' }}</span>
+                            </div>
+                            <p class="helper">Automatically bound and locked to the {{ $isEditing ? 'assessment\'s' : 'established' }} academic session.</p>
                         </div>
 
                         @if(($hasExaminations ?? false))
                         <div class="tt-field tt-col-6">
-                            <label>Parent Examination Grouping <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--ink-4)">Optional</span></label>
+                            <label>Examination Arrangement <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--ink-4)">Optional</span></label>
                             <select name="examination_id" id="fieldExaminationId">
-                                <option value="">Standalone Single-Course Assessment</option>
+                                <option value="">Standalone Course Paper</option>
                                 @foreach(($allExaminations ?? collect()) as $exGrp)
                                     <option value="{{ $exGrp->id }}" @selected((string)old('examination_id', $editEntry->examination_id ?? '') === (string)$exGrp->id)>
                                         {{ $exGrp->reference_code }} &mdash; {{ $exGrp->title }}
                                     </option>
                                 @endforeach
                             </select>
-                            <p class="helper">Link this course paper to a broader examination sitting, or leave standalone.</p>
+                            <p class="helper">Associate this course paper with an overall examination arrangement (shares payment/RRR settings while keeping schedule and roster independent).</p>
                         </div>
                         @endif
 

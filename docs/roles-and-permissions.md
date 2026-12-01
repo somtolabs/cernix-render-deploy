@@ -1,6 +1,6 @@
-# CERNIX Roles And Permissions
+# SAVES Roles And Permissions
 
-This document summarizes the implemented role model used by the current CERNIX app.
+This document summarizes the implemented role model used by the current SAVES application.
 
 Role values are stored in lowercase form:
 

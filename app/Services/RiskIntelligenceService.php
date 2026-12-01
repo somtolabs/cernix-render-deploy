@@ -218,6 +218,7 @@ class RiskIntelligenceService
         $departmentTrends = $this->fallbackTrends('department');
         $levelTrends = $this->fallbackTrends('level');
         $operational = $this->liveOperationalAlerts();
+        $categories = $this->categorisedRisks($summary, $students, $examiners, $operational);
         $observations = $this->fallbackObservations($summary, $students, $examiners, $devices, $ips, $operational);
         $recommendations = $this->fallbackRecommendations($summary, $students, $examiners, $devices, $ips, $operational);
 
@@ -232,10 +233,14 @@ class RiskIntelligenceService
             'freshness_label' => 'Source: Current system records',
             'summary' => $summary,
             'operational' => $operational,
+            'risk_categories' => $categories,
             'risk_overview' => [
                 'critical_risk_students_count' => collect($students)->where('risk_level', 'critical')->count(),
                 'high_risk_students_count' => collect($students)->where('risk_level', 'high')->count(),
                 'medium_risk_students_count' => collect($students)->where('risk_level', 'medium')->count(),
+                'unique_students_flagged' => count($students),
+                'unique_duplicate_students' => (int) ($summary['unique_duplicate_students'] ?? 0),
+                'unique_rejected_students' => (int) ($summary['unique_rejected_students'] ?? 0),
                 'suspicious_examiners_count' => count($examiners),
                 'suspicious_devices_count' => count($devices),
                 'suspicious_ips_count' => count($ips),
@@ -263,10 +268,77 @@ class RiskIntelligenceService
     private function liveOperationalAlerts(): array
     {
         $checkedInNotSubmitted = 0;
+        $endedCheckedInNotSubmitted = 0;
+        $endedPendingList = [];
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+
         if ($this->hasTable('attendance_records')) {
             $checkedInNotSubmitted = DB::table('attendance_records')
                 ->where('status', 'checked_in')
                 ->count();
+
+            if ($this->hasTable('timetables')) {
+                $pendingRows = DB::table('attendance_records')
+                    ->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
+                    ->where('attendance_records.status', 'checked_in')
+                    ->select(
+                        'attendance_records.timetable_id',
+                        'attendance_records.matric_no',
+                        'timetables.course_code',
+                        'timetables.exam_date',
+                        'timetables.start_time',
+                        'timetables.end_time',
+                        'timetables.status'
+                    )
+                    ->get();
+
+                $byTt = $pendingRows->groupBy('timetable_id');
+                foreach ($byTt as $ttId => $group) {
+                    $sample = $group->first();
+                    $ts = $timeService->getStatus($sample, $lagosNow);
+                    if ($ts->isHistorical()) {
+                        $cnt = $group->pluck('matric_no')->filter()->unique()->count();
+                        $endedCheckedInNotSubmitted += $cnt;
+                        $endedPendingList[] = [
+                            'timetable_id' => (int) $ttId,
+                            'course_code'  => $sample->course_code ?? 'Course',
+                            'count'        => $cnt,
+                            'time_label'   => $ts->relative_label ?: $ts->badge_label,
+                        ];
+                    }
+                }
+            }
+        }
+
+        $staleOpenSessions = 0;
+        if ($this->hasTable('examiner_sessions') && $this->hasTable('timetables')) {
+            $openRows = DB::table('examiner_sessions')
+                ->join('timetables', 'examiner_sessions.timetable_id', '=', 'timetables.id')
+                ->whereNull('examiner_sessions.ended_at')
+                ->select('examiner_sessions.id', 'timetables.exam_date', 'timetables.start_time', 'timetables.end_time', 'timetables.status')
+                ->get();
+            foreach ($openRows as $or) {
+                if ($timeService->getStatus($or, $lagosNow)->isHistorical()) {
+                    $staleOpenSessions++;
+                }
+            }
+        }
+
+        $missingEndTimes = 0;
+        $unconfirmedRegisters = 0;
+        if ($this->hasTable('timetables')) {
+            $missingEndTimes = DB::table('timetables')
+                ->where('status', '!=', 'cancelled')
+                ->whereNull('end_time')
+                ->count();
+            if (Schema::hasColumn('timetables', 'register_status')) {
+                $unconfirmedRegisters = DB::table('timetables')
+                    ->whereNotIn('status', ['cancelled', 'completed'])
+                    ->whereDate('exam_date', '>=', $lagosNow->toDateString())
+                    ->where(fn ($q) => $q->whereNull('register_status')->orWhere('register_status', '!=', 'confirmed'))
+                    ->count();
+            }
         }
 
         $pendingPhotoApprovals = 0;
@@ -309,6 +381,11 @@ class RiskIntelligenceService
 
         return [
             'checked_in_not_submitted' => $checkedInNotSubmitted,
+            'ended_checked_in_not_submitted' => $endedCheckedInNotSubmitted,
+            'ended_pending_list' => $endedPendingList,
+            'stale_open_sessions' => $staleOpenSessions,
+            'missing_end_times' => $missingEndTimes,
+            'unconfirmed_registers' => $unconfirmedRegisters,
             'pending_photo_approvals' => $pendingPhotoApprovals,
             'inactive_examiners' => $inactiveExaminers,
             'unregistered_official_students' => $unregisteredOfficialStudents,
@@ -321,6 +398,21 @@ class RiskIntelligenceService
         $scanCounts = $this->hasTable('verification_logs')
             ? DB::table('verification_logs')->select('decision', DB::raw('COUNT(*) as total'))->groupBy('decision')->pluck('total', 'decision')
             : collect();
+
+        $uniqueDupStudents = 0;
+        $uniqueRejStudents = 0;
+        if ($this->hasTable('verification_logs') && $this->hasTable('qr_tokens')) {
+            $uniqueDupStudents = (int) DB::table('verification_logs')
+                ->join('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
+                ->where('verification_logs.decision', 'DUPLICATE')
+                ->distinct()
+                ->count('qr_tokens.student_id');
+            $uniqueRejStudents = (int) DB::table('verification_logs')
+                ->join('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
+                ->where('verification_logs.decision', 'REJECTED')
+                ->distinct()
+                ->count('qr_tokens.student_id');
+        }
 
         $total = (int) $scanCounts->sum();
         $approved = (int) ($scanCounts['APPROVED'] ?? 0);
@@ -335,6 +427,8 @@ class RiskIntelligenceService
             'approved_count' => $approved,
             'rejected_count' => $rejected,
             'duplicate_count' => $duplicate,
+            'unique_duplicate_students' => $uniqueDupStudents,
+            'unique_rejected_students' => $uniqueRejStudents,
             'approval_rate' => $this->rate($approved, $total),
             'duplicate_rate' => $this->rate($duplicate, $total),
             'rejection_rate' => $this->rate($rejected, $total),
@@ -352,9 +446,13 @@ class RiskIntelligenceService
             return [];
         }
 
+        $hasTimetable = $this->hasTable('timetables');
+        $hasExaminations = $hasTimetable && $this->hasTable('examinations') && Schema::hasColumn('timetables', 'examination_id');
+
         $query = DB::table('verification_logs')
             ->leftJoin('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id');
         $select = [
+            'verification_logs.log_id',
             'qr_tokens.student_id as matric_no',
             'verification_logs.decision',
             'verification_logs.token_id',
@@ -365,16 +463,39 @@ class RiskIntelligenceService
             DB::raw('NULL as student_name'),
             DB::raw('NULL as level'),
             DB::raw('NULL as department'),
+            DB::raw('NULL as course_code'),
+            DB::raw('NULL as examination_reference'),
         ];
 
         if ($this->hasTable('students')) {
             $query->leftJoin('students', 'qr_tokens.student_id', '=', 'students.matric_no');
-            $select[7] = 'students.full_name as student_name';
-            $select[8] = 'students.level';
+            $select[8] = 'students.full_name as student_name';
+            $select[9] = 'students.level';
 
             if ($this->hasTable('departments')) {
                 $query->leftJoin('departments', 'students.department_id', '=', 'departments.dept_id');
-                $select[9] = 'departments.dept_name as department';
+                $select[10] = 'departments.dept_name as department';
+            }
+        }
+
+        if ($hasTimetable) {
+            $hasVlTt = Schema::hasColumn('verification_logs', 'timetable_id');
+            $hasQtTt = Schema::hasColumn('qr_tokens', 'timetable_id');
+
+            if ($hasVlTt && $hasQtTt) {
+                $query->leftJoin('timetables', DB::raw('COALESCE(verification_logs.timetable_id, qr_tokens.timetable_id)'), '=', 'timetables.id');
+            } elseif ($hasVlTt) {
+                $query->leftJoin('timetables', 'verification_logs.timetable_id', '=', 'timetables.id');
+            } elseif ($hasQtTt) {
+                $query->leftJoin('timetables', 'qr_tokens.timetable_id', '=', 'timetables.id');
+            }
+
+            if ($hasVlTt || $hasQtTt) {
+                $select[11] = 'timetables.course_code';
+                if ($hasExaminations) {
+                    $query->leftJoin('examinations', 'timetables.examination_id', '=', 'examinations.id');
+                    $select[12] = 'examinations.reference_code as examination_reference';
+                }
             }
         }
 
@@ -386,12 +507,13 @@ class RiskIntelligenceService
 
         return $rows->groupBy('matric_no')->map(function (Collection $logs, string $matric) {
             $first = $logs->first();
+            $latestAbnormal = $logs->first(fn ($l) => in_array($l->decision, ['DUPLICATE', 'REJECTED'], true)) ?? $first;
             $rejected = $logs->where('decision', 'REJECTED')->count();
             $duplicate = $logs->where('decision', 'DUPLICATE')->count();
             $totalScans = $logs->count();
             $uniqueDevices = $logs->pluck('device_fp')->filter()->unique()->count();
             $uniqueIps = $logs->pluck('ip_address')->filter()->unique()->count();
-            $repeatedTokens = $logs->groupBy('token_id')->filter(fn (Collection $tokenLogs) => $tokenLogs->count() > 1)->count();
+            $courses = $logs->pluck('course_code')->filter()->unique()->values()->all();
             $hasCloseAttempts = $this->hasCloseAttempts($logs->pluck('timestamp')->filter()->all());
             $tokenStatuses = $logs->pluck('token_status')->filter()->map(fn ($status) => strtoupper((string) $status))->unique();
             $hasVerifiedPayment = $this->hasVerifiedPayment($matric);
@@ -447,6 +569,10 @@ class RiskIntelligenceService
                 'duplicate_count' => $duplicate,
                 'rejected_count' => $rejected,
                 'total_scans' => $totalScans,
+                'latest_log_id' => $latestAbnormal?->log_id,
+                'course_code' => $latestAbnormal?->course_code ?? ($courses[0] ?? null),
+                'courses' => $courses,
+                'examination_reference' => $latestAbnormal?->examination_reference ?? null,
                 'last_activity' => optional($logs->sortByDesc('timestamp')->first())->timestamp,
                 'recommendation' => $score > 0 ? 'Review this student scan history before clearing the record.' : 'No action required.',
             ]);
@@ -804,9 +930,177 @@ class RiskIntelligenceService
             'duplicate_count' => (int) ($row['duplicate_count'] ?? 0),
             'rejected_count' => (int) ($row['rejected_count'] ?? 0),
             'total_scans' => (int) ($row['total_scans'] ?? 0),
+            'latest_log_id' => isset($row['latest_log_id']) ? (int) $row['latest_log_id'] : null,
+            'course_code' => $row['course_code'] ?? null,
+            'courses' => (array) ($row['courses'] ?? []),
+            'examination_reference' => $row['examination_reference'] ?? null,
             'last_activity' => (string) ($row['last_activity'] ?? ''),
             'recommendation' => $this->displayText((string) ($row['recommendation'] ?? 'Review this student activity.')),
         ];
+    }
+
+    private function categorisedRisks(array $summary, array $students, array $examiners, array $operational): array
+    {
+        $categories = [
+            'verification' => [
+                'title' => 'Verification & Credential Anomalies',
+                'subtitle' => 'Repeated pass scans, rejected credentials, and multi-device or multi-network anomalies',
+                'items' => [],
+            ],
+            'attendance' => [
+                'title' => 'Attendance & Hall Session Inconsistencies',
+                'subtitle' => 'Candidates still marked inside closed assessments or unclosed invigilator sessions',
+                'items' => [],
+            ],
+            'identity' => [
+                'title' => 'Registry & Identity Integrity',
+                'subtitle' => 'Pending onboarding approvals and un-enrolled official students',
+                'items' => [],
+            ],
+            'governance' => [
+                'title' => 'Schedule & Governance Configuration',
+                'subtitle' => 'Timetable timing gaps, unconfirmed upcoming registers, and disabled staff accounts',
+                'items' => [],
+            ],
+        ];
+
+        foreach (array_slice($students, 0, 8) as $st) {
+            $sev = in_array($st['risk_level'], ['critical', 'high'], true) ? 'critical' : 'warning';
+            $categories['verification']['items'][] = [
+                'severity' => $sev,
+                'what' => ($st['student_name'] !== '-' ? $st['student_name'] . ' (' . $st['matric_no'] . ')' : $st['matric_no']) . ' — ' . ($st['reasons'][0] ?? 'Abnormal verification activity'),
+                'why' => ($st['duplicate_count'] > 0 ? 'Possible pass replay or shared credential.' : 'Multiple verification rejections require gate review.'),
+                'context' => implode(', ', array_filter([$st['examination_reference'] ?? null, $st['course_code'] ?? null, $st['department'] ?? null])) ?: 'Session verification',
+                'when' => ! empty($st['last_activity']) ? $this->formatTimestamp($st['last_activity']) : 'Recent',
+                'status' => 'Requires Review',
+                'attention' => true,
+                'links' => array_values(array_filter([
+                    ['label' => 'View Student', 'url' => route('admin.students.show', $st['matric_no'])],
+                    ! empty($st['latest_log_id']) ? ['label' => 'Inspect Scan', 'url' => route('admin.scan-logs.show', $st['latest_log_id'])] : null,
+                ])),
+            ];
+        }
+
+        foreach (array_slice($examiners, 0, 4) as $ex) {
+            $categories['verification']['items'][] = [
+                'severity' => in_array($ex['risk_level'], ['critical', 'high'], true) ? 'critical' : 'warning',
+                'what' => ($ex['examiner_name'] ?: ('Examiner #' . $ex['examiner_id'])) . ' — ' . ($ex['reasons'][0] ?? 'Elevated anomaly rate'),
+                'why' => 'High rate of repeated or rejected scans across ' . ($ex['suspicious_students_count'] ?? 0) . ' student(s) may reflect scanner misuse or shared hall congestion.',
+                'context' => 'Invigilator Desk',
+                'when' => ! empty($ex['last_activity']) ? $this->formatTimestamp($ex['last_activity']) : 'Recent',
+                'status' => 'Requires Oversight',
+                'attention' => true,
+                'links' => [['label' => 'Review Examiner', 'url' => route('admin.examiners.show', $ex['examiner_id'])]],
+            ];
+        }
+
+        foreach (($operational['ended_pending_list'] ?? []) as $endedItem) {
+            $categories['attendance']['items'][] = [
+                'severity' => 'critical',
+                'what' => $endedItem['course_code'] . ' — ' . $endedItem['count'] . ' checked-in candidate(s) without script submission after close',
+                'why' => 'Examination window has ended (' . $endedItem['time_label'] . '), yet candidates remain marked present without recorded submission.',
+                'context' => $endedItem['course_code'],
+                'when' => $endedItem['time_label'],
+                'status' => 'Unresolved Attendance',
+                'attention' => true,
+                'links' => [['label' => 'Attendance Hierarchy', 'url' => route('admin.attendance', ['timetable_id' => $endedItem['timetable_id']])]],
+            ];
+        }
+
+        if (($operational['checked_in_not_submitted'] ?? 0) > ($operational['ended_checked_in_not_submitted'] ?? 0)) {
+            $activePending = ($operational['checked_in_not_submitted'] ?? 0) - ($operational['ended_checked_in_not_submitted'] ?? 0);
+            $categories['attendance']['items'][] = [
+                'severity' => 'info',
+                'what' => $activePending . ' candidate(s) currently writing (checked in, awaiting script submission)',
+                'why' => 'Normal active-hall state while assessment is in progress or within departure grace.',
+                'context' => 'Active Halls',
+                'when' => 'Live',
+                'status' => 'Monitoring',
+                'attention' => false,
+                'links' => [['label' => 'View Attendance', 'url' => route('admin.attendance')]],
+            ];
+        }
+
+        if (($operational['stale_open_sessions'] ?? 0) > 0) {
+            $categories['attendance']['items'][] = [
+                'severity' => 'warning',
+                'what' => $operational['stale_open_sessions'] . ' invigilator hall session(s) left open past close',
+                'why' => 'Unclosed sessions skew live monitoring and should be closed after script hand-in reconciliation.',
+                'context' => 'Examiner Sessions',
+                'when' => 'Now',
+                'status' => 'Needs Closure',
+                'attention' => true,
+                'links' => [['label' => 'Live Sessions', 'url' => route('admin.live-sessions')]],
+            ];
+        }
+
+        if (($operational['pending_photo_approvals'] ?? 0) > 0) {
+            $pCount = (int) $operational['pending_photo_approvals'];
+            $categories['identity']['items'][] = [
+                'severity' => $pCount > 30 ? 'critical' : 'warning',
+                'what' => $pCount . ' candidate identity photo(s) pending admin approval',
+                'why' => 'Students cannot generate QR passes until their verification selfie and ID card match are reviewed.',
+                'context' => 'Identity Gate',
+                'when' => 'Queue Open',
+                'status' => 'Action Required',
+                'attention' => true,
+                'links' => [['label' => 'Photo Approvals', 'url' => route('admin.photo-approvals')]],
+            ];
+        }
+
+        if (($operational['unregistered_official_students'] ?? 0) > 0) {
+            $categories['identity']['items'][] = [
+                'severity' => 'info',
+                'what' => $operational['unregistered_official_students'] . ' active official student record(s) have not onboarded yet',
+                'why' => 'Informational readiness indicator for tracking portal adoption prior to examination days.',
+                'context' => 'Official Registry',
+                'when' => 'Session Backlog',
+                'status' => 'Informational',
+                'attention' => false,
+                'links' => [['label' => 'Official Registry', 'url' => route('admin.student-registry')]],
+            ];
+        }
+
+        if (($operational['missing_end_times'] ?? 0) > 0) {
+            $categories['governance']['items'][] = [
+                'severity' => 'critical',
+                'what' => $operational['missing_end_times'] . ' scheduled assessment(s) missing mandatory end time',
+                'why' => 'Time-based hall locking and departure grace rules cannot enforce properly without a valid end time.',
+                'context' => 'Timetable',
+                'when' => 'Configuration',
+                'status' => 'Admin Fix Required',
+                'attention' => true,
+                'links' => [['label' => 'Fix Schedules', 'url' => route('admin.timetable', ['type' => 'exam'])]],
+            ];
+        }
+
+        if (($operational['unconfirmed_registers'] ?? 0) > 0) {
+            $categories['governance']['items'][] = [
+                'severity' => 'warning',
+                'what' => $operational['unconfirmed_registers'] . ' upcoming/active register(s) remain unconfirmed',
+                'why' => 'Candidates cannot generate course QR credentials until the assessment register is confirmed.',
+                'context' => 'Course Registers',
+                'when' => 'Upcoming',
+                'status' => 'Action Required',
+                'attention' => true,
+                'links' => [['label' => 'Confirm Registers', 'url' => route('admin.timetable', ['type' => 'exam'])]],
+            ];
+        }
+
+        if (($operational['inactive_examiners'] ?? 0) > 0) {
+            $categories['governance']['items'][] = [
+                'severity' => 'info',
+                'what' => $operational['inactive_examiners'] . ' examiner account(s) currently deactivated',
+                'why' => 'Ensure upcoming papers are reassigned to active invigilators.',
+                'context' => 'Staff Accounts',
+                'when' => 'Account State',
+                'status' => 'Informational',
+                'attention' => false,
+                'links' => [['label' => 'Review Examiners', 'url' => route('admin.examiners')]],
+            ];
+        }
+
+        return $categories;
     }
 
     private function examinerRow(array $row): array

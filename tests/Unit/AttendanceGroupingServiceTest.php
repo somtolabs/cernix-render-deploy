@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use App\Services\AttendanceGroupingService;
 use App\Services\MatriculationNumberService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -20,8 +21,15 @@ class AttendanceGroupingServiceTest extends TestCase
         $this->service = app(AttendanceGroupingService::class);
     }
 
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
     public function test_groups_attendance_by_department_level_and_students(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-11-20 10:00:00', 'Africa/Lagos'));
         // 1. Setup session
         $sessionId = DB::table('exam_sessions')->insertGetId([
             'semester'      => 'First Semester',

@@ -55,6 +55,7 @@
     /* Nav */
     .ex-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
     .ex-nav-section { display: flex; flex-direction: column; gap: 2px; }
+    .ex-nav-group-label { padding: 8px 11px 4px; font-size: 9.5px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-4); }
     .ex-nav-divider { height: 1px; background: var(--line); margin: 8px 0; }
     .ex-nav a svg { flex: 0 0 auto; opacity: .5; transition: opacity .14s; }
     .ex-nav a:hover svg { opacity: .75; }
@@ -223,6 +224,11 @@
                             Active Session
                         </div>
                         <div class="ex-session-code">{{ $activeSession['course_code'] ?? '' }}</div>
+                        @if(!empty($activeSession['examination_title']))
+                            <div style="font-size:10.5px;font-weight:800;color:var(--emerald);margin-top:2px;line-height:1.3">
+                                {{ !empty($activeSession['examination_reference']) ? $activeSession['examination_reference'] . ' · ' : '' }}{{ $activeSession['examination_title'] }}
+                            </div>
+                        @endif
                         <div class="ex-session-course">{{ $activeSession['course_title'] ?? '' }}</div>
                         <div class="ex-session-meta">
                             @if(!empty($activeSession['venue']))
@@ -250,35 +256,37 @@
                 @endphp
                 <nav class="ex-nav" aria-label="Examiner navigation">
                     <div class="ex-nav-section">
+                        <div class="ex-nav-group-label">Hall Operations</div>
+                        <a class="{{ request()->routeIs('examiner.dashboard') ? 'active' : '' }}" href="{{ route('examiner.dashboard') }}">
+                            {!! $exNi('<path d="M1.5 4.5V2.5a1 1 0 0 1 1-1H4.5"/><path d="M11.5 1.5H13.5a1 1 0 0 1 1 1V4.5"/><path d="M14.5 11.5V13.5a1 1 0 0 1-1 1H11.5"/><path d="M4.5 14.5H2.5a1 1 0 0 1-1-1V11.5"/><line x1="1.5" y1="8" x2="14.5" y2="8"/>') !!}
+                            Scanner &amp; Desk
+                            @if(!$activeSession)
+                                <span class="ex-nav-note">Idle</span>
+                            @endif
+                        </a>
                         <a class="{{ request()->routeIs('examiner.today-exams') ? 'active' : '' }}" href="{{ route('examiner.today-exams') }}">
                             {!! $exNi('<rect x="2.5" y="2.5" width="11" height="12" rx="1.5"/><line x1="5" y1="1.5" x2="5" y2="3.5"/><line x1="11" y1="1.5" x2="11" y2="3.5"/><line x1="2.5" y1="6.5" x2="13.5" y2="6.5"/><line x1="5" y1="9.5" x2="9" y2="9.5"/>') !!}
                             Today's Assessments
                         </a>
                         <a class="{{ request()->routeIs('examiner.assessments*') ? 'active' : '' }}" href="{{ route('examiner.assessments') }}">
                             {!! $exNi('<path d="M2.5 3.5h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path d="M2.5 7.5h13"/><path d="M6.5 3.5v10"/>') !!}
-                            Assessments
-                        </a>
-                        <a class="{{ request()->routeIs('examiner.dashboard') ? 'active' : '' }}" href="{{ route('examiner.dashboard') }}">
-                            {!! $exNi('<path d="M1.5 4.5V2.5a1 1 0 0 1 1-1H4.5"/><path d="M11.5 1.5H13.5a1 1 0 0 1 1 1V4.5"/><path d="M14.5 11.5V13.5a1 1 0 0 1-1 1H11.5"/><path d="M4.5 14.5H2.5a1 1 0 0 1-1-1V11.5"/><line x1="1.5" y1="8" x2="14.5" y2="8"/>') !!}
-                            Scanner
-                            @if(!$activeSession)
-                                <span class="ex-nav-note">Start session first</span>
-                            @endif
+                            Examinations &amp; Papers
                         </a>
                     </div>
                     <div class="ex-nav-divider"></div>
                     <div class="ex-nav-section">
-                        <a class="{{ request()->routeIs('examiner.scan-history') ? 'active' : '' }}" href="{{ route('examiner.scan-history') }}">
+                        <div class="ex-nav-group-label">Records &amp; Audit</div>
+                        <a class="{{ request()->routeIs('examiner.student-records*') || request()->routeIs('examiner.students*') ? 'active' : '' }}" href="{{ route('examiner.student-records') }}">
+                            {!! $exNi('<circle cx="8" cy="5.5" r="2.5"/><path d="M2.5 14.5c0-3.04 2.46-5.5 5.5-5.5s5.5 2.46 5.5 5.5"/>') !!}
+                            Candidate Records
+                        </a>
+                        <a class="{{ request()->routeIs('examiner.scan-history*') || request()->routeIs('examiner.scans*') ? 'active' : '' }}" href="{{ route('examiner.scan-history') }}">
                             {!! $exNi('<circle cx="8" cy="8" r="6.5"/><polyline points="8,4.5 8,8 10.5,10.5"/>') !!}
                             Scan History
                         </a>
-                        <a class="{{ request()->routeIs('examiner.student-records') ? 'active' : '' }}" href="{{ route('examiner.student-records') }}">
-                            {!! $exNi('<circle cx="8" cy="5.5" r="2.5"/><path d="M2.5 14.5c0-3.04 2.46-5.5 5.5-5.5s5.5 2.46 5.5 5.5"/>') !!}
-                            Student Records
-                        </a>
                         <a class="{{ request()->routeIs('examiner.metrics') ? 'active' : '' }}" href="{{ route('examiner.metrics') }}">
                             {!! $exNi('<polyline points="1.5,12.5 5,7.5 8,10 11,5.5 14.5,2.5"/><circle cx="14.5" cy="2.5" r="1.3" fill="currentColor" stroke="none"/>') !!}
-                            Metrics
+                            Metrics &amp; Progress
                         </a>
                         <a class="{{ request()->routeIs('examiner.notifications') ? 'active' : '' }}" href="{{ route('examiner.notifications') }}">
                             {!! $exNi('<path d="M8 1.5a5 5 0 0 1 5 5v3l1.5 2H1.5L3 9.5v-3a5 5 0 0 1 5-5z"/><path d="M6.5 13.5a1.5 1.5 0 0 0 3 0"/>') !!}

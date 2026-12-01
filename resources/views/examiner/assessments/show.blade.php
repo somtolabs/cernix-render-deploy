@@ -449,6 +449,9 @@
                         @else background:var(--bg-2);color:var(--ink-3); @endif">
                         {{ $timeStatus->badge_label }}
                     </span>
+                    @if($timeStatus->relative_label)
+                        <span class="ex-badge" style="font-size:11px;background:var(--bg-2);color:var(--ink-2);border:1px solid var(--line)">{{ $timeStatus->relative_label }}</span>
+                    @endif
                 @endif
                 <span class="ex-badge" style="font-size:11px">{{ ucfirst($assessment->status ?? 'scheduled') }}</span>
             </div>
@@ -460,7 +463,7 @@
         </div>
     </div>
     <div class="aws-meta-strip">
-        <div class="aws-meta-item">Date: <strong>{{ \Carbon\Carbon::parse($assessment->exam_date)->format('D, d M Y') }}</strong></div>
+        <div class="aws-meta-item">Date: <strong>{{ \Illuminate\Support\Carbon::parse($assessment->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('D, d M Y') }}</strong></div>
         <div class="aws-meta-item">Schedule: <strong>{{ $assessment->start_time }} - {{ $assessment->end_time }}</strong></div>
         <div class="aws-meta-item">Duration: <strong>{{ $duration }}</strong></div>
         <div class="aws-meta-item">Venue: <strong>{{ $assessment->venue }}</strong></div>
@@ -486,6 +489,33 @@
 
 <div id="awsToast" role="status" aria-live="polite" style="display:none;position:fixed;bottom:20px;right:20px;max-width:360px;z-index:60;padding:12px 16px;border-radius:10px;font-size:13px;font-weight:700;background:#fff;border:1px solid var(--line);box-shadow:0 8px 24px rgba(15,23,42,.12)"></div>
 
+@php
+    $hasElapsed   = isset($timeStatus) ? $timeStatus->hasElapsed() : false;
+    $hallWin      = isset($timeStatus) ? $timeStatus->hallWindowSummary() : ['headline' => 'Scheduled Assessment', 'subline' => '', 'tone' => 'neutral'];
+    $presLbl      = isset($timeStatus) ? $timeStatus->presenceMetricLabel() : 'Present';
+    $progLbl      = isset($timeStatus) ? $timeStatus->inProgressMetricLabel() : 'Still Writing';
+    $absLbl       = isset($timeStatus) ? $timeStatus->absentMetricLabel() : 'Absent';
+    $winBorder    = match($hallWin['tone']) {
+        'emerald' => 'var(--emerald)',
+        'navy'    => 'var(--navy)',
+        'amber'   => 'var(--amber)',
+        'red'     => 'var(--red)',
+        default   => 'var(--line-2)',
+    };
+@endphp
+
+<div style="margin-bottom:14px;padding:11px 15px;border-radius:10px;background:#fff;border:1px solid var(--line);border-left:4px solid {{ $winBorder }};display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <div>
+        <strong style="font-size:13px;color:var(--ink)">Hall Activity: {{ $hallWin['headline'] }}</strong>
+        @if(!empty($hallWin['subline']))
+            <span style="display:block;font-size:12px;color:var(--ink-3);margin-top:2px">{{ $hallWin['subline'] }}</span>
+        @endif
+    </div>
+    @if($hasElapsed)
+        <span class="ex-badge" style="background:var(--bg-2);color:var(--ink-3);border:1px solid var(--line);font-size:11px">Historical Record</span>
+    @endif
+</div>
+
 {{-- Summary Metric Cards --}}
 <div class="aws-grid-stats">
     <div class="aws-stat-card">
@@ -493,11 +523,11 @@
         <div class="aws-stat-num">{{ $metrics['total_enrolled'] }}</div>
     </div>
     <div class="aws-stat-card">
-        <div class="aws-stat-label">Total Checked In</div>
+        <div class="aws-stat-label">{{ $hasElapsed ? 'Was Present' : 'Total Checked In' }}</div>
         <div class="aws-stat-num" style="color:var(--cx-navy)">{{ $metrics['total_checked_in'] }}</div>
     </div>
     <div class="aws-stat-card">
-        <div class="aws-stat-label">Still Writing</div>
+        <div class="aws-stat-label">{{ $progLbl }}</div>
         <div class="aws-stat-num" style="color:var(--navy)">{{ $metrics['total_writing'] }}</div>
     </div>
     <div class="aws-stat-card">
@@ -509,7 +539,7 @@
         <div class="aws-stat-num" style="color:var(--amber)">{{ $metrics['total_flagged'] }}</div>
     </div>
     <div class="aws-stat-card">
-        <div class="aws-stat-label">Absent</div>
+        <div class="aws-stat-label">{{ $absLbl }}</div>
         <div class="aws-stat-num" style="color:var(--ink-3)">{{ $metrics['total_absent'] }}</div>
     </div>
     <div class="aws-stat-card">
@@ -523,15 +553,15 @@
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:12px">
         <div>
             <h2 style="font-size:18px;font-weight:800;color:var(--ink);margin:0">Assigned Student Roster &amp; Submissions</h2>
-            <p style="font-size:13px;color:var(--ink-3);margin:2px 0 0">Search eligible candidates, check entry timestamps, and confirm physical script submissions.</p>
+            <p style="font-size:13px;color:var(--ink-3);margin:2px 0 0">{{ $hasElapsed ? 'Historical hall attendance and submission audit log for this ended examination.' : 'Search eligible candidates, check entry timestamps, and confirm physical script submissions.' }}</p>
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <input type="search" id="rosterSearch" placeholder="Search name or matric..." oninput="applyRosterFilters()" style="padding:6px 11px;border:1px solid var(--line-2);border-radius:8px;font-size:12.5px;min-height:34px;min-width:190px;background:#fff;color:var(--ink)">
             <div class="aws-tabs" style="margin-bottom:0;border-bottom:none;padding-bottom:0">
                 <button class="aws-tab-btn active" onclick="filterRoster('all', this)">All ({{ $roster->count() }})</button>
-                <button class="aws-tab-btn" onclick="filterRoster('writing', this)">Still Writing ({{ $metrics['total_writing'] }})</button>
+                <button class="aws-tab-btn" onclick="filterRoster('writing', this)">{{ $progLbl }} ({{ $metrics['total_writing'] }})</button>
                 <button class="aws-tab-btn" onclick="filterRoster('submitted', this)">Submitted ({{ $metrics['total_submitted'] }})</button>
-                <button class="aws-tab-btn" onclick="filterRoster('absent', this)">Absent ({{ $metrics['total_absent'] }})</button>
+                <button class="aws-tab-btn" onclick="filterRoster('absent', this)">{{ $absLbl }} ({{ $metrics['total_absent'] }})</button>
             </div>
         </div>
     </div>
@@ -576,15 +606,13 @@
                             @if($s['status'] === 'submitted')
                                 <span class="aws-status-pill submitted">Submitted</span>
                             @elseif($s['status'] === 'writing')
-                                @if(!empty($s['is_assisted']))
-                                    <span class="aws-status-pill writing" id="pill-{{ $s['matric_no'] }}" title="Assisted Check-in: {{ $s['assisted_reason'] ?? 'Manual' }}">Writing (Assisted)</span>
-                                @else
-                                    <span class="aws-status-pill writing" id="pill-{{ $s['matric_no'] }}">Still Writing</span>
-                                @endif
+                                <span class="aws-status-pill writing" id="pill-{{ $s['matric_no'] }}" @if(!empty($s['is_assisted'])) title="Assisted Check-in: {{ $s['assisted_reason'] ?? 'Manual' }}" @endif>
+                                    {{ isset($timeStatus) ? $timeStatus->attendanceStatusLabel('writing', !empty($s['is_assisted'])) : (!empty($s['is_assisted']) ? 'Writing (Assisted)' : 'Still Writing') }}
+                                </span>
                             @elseif($s['status'] === 'flagged')
-                                <span class="aws-status-pill flagged">Flagged</span>
+                                <span class="aws-status-pill flagged">{{ isset($timeStatus) ? $timeStatus->attendanceStatusLabel('flagged') : 'Flagged' }}</span>
                             @else
-                                <span class="aws-status-pill absent">No Attendance</span>
+                                <span class="aws-status-pill absent">{{ isset($timeStatus) ? $timeStatus->attendanceStatusLabel('absent') : 'No Attendance' }}</span>
                             @endif
                         </td>
                         <td>
@@ -639,17 +667,15 @@
                     </div>
                     <div style="flex-shrink:0">
                         @if($s['status'] === 'submitted')
-                            <span class="aws-status-pill submitted" id="pill-card-{{ $s['matric_no'] }}">Submitted</span>
+                            <span class="aws-status-pill submitted" id="pill-card-{{ $s['matric_no'] }}">{{ isset($timeStatus) ? $timeStatus->attendanceStatusLabel('submitted') : 'Submitted' }}</span>
                         @elseif($s['status'] === 'writing')
-                            @if(!empty($s['is_assisted']))
-                                <span class="aws-status-pill writing" id="pill-card-{{ $s['matric_no'] }}" title="Assisted Check-in: {{ $s['assisted_reason'] ?? 'Manual' }}">Writing (Assisted)</span>
-                            @else
-                                <span class="aws-status-pill writing" id="pill-card-{{ $s['matric_no'] }}">Still Writing</span>
-                            @endif
+                            <span class="aws-status-pill writing" id="pill-card-{{ $s['matric_no'] }}" @if(!empty($s['is_assisted'])) title="Assisted Check-in: {{ $s['assisted_reason'] ?? 'Manual' }}" @endif>
+                                {{ isset($timeStatus) ? $timeStatus->attendanceStatusLabel('writing', !empty($s['is_assisted'])) : (!empty($s['is_assisted']) ? 'Writing (Assisted)' : 'Still Writing') }}
+                            </span>
                         @elseif($s['status'] === 'flagged')
                             <span class="aws-status-pill flagged" id="pill-card-{{ $s['matric_no'] }}">Flagged</span>
                         @else
-                            <span class="aws-status-pill absent" id="pill-card-{{ $s['matric_no'] }}">No Attendance</span>
+                            <span class="aws-status-pill absent" id="pill-card-{{ $s['matric_no'] }}">{{ isset($timeStatus) ? $timeStatus->attendanceStatusLabel('absent') : 'No Attendance' }}</span>
                         @endif
                     </div>
                 </div>

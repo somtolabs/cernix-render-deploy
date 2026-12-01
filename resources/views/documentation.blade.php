@@ -471,23 +471,23 @@
         <a href="/" class="back" aria-label="Back to home">
             <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
         </a>
-        <img src="{{ $brandingLogoUrl }}" alt="CERNIX branding" style="height:26px;width:auto;flex-shrink:0;display:block;">
-        <h1>Documentation</h1>
-        <span class="version">v1.0</span>
+        <x-brand-mark :size="28" tone="light" alt="SAVES branding" />
+        <h1>SAVES Documentation</h1>
+        <span class="version">v2.0</span>
     </div>
 
     {{-- Hero --}}
     <div class="doc-hero">
         <div style="display:flex;align-items:center;gap:14px;margin-bottom:20px;flex-wrap:wrap">
-            <img src="{{ $brandingLogoUrl }}" alt="CERNIX branding" style="height:56px;width:auto;display:block;flex-shrink:0">
+            <x-brand-mark :size="52" tone="light" alt="SAVES institutional emblem" />
             <div>
                 <div style="font-size:14px;font-weight:700;color:var(--ink);line-height:1.2;letter-spacing:-.01em">Adekunle Ajasin University</div>
                 <div style="font-size:11px;color:var(--ink-3);margin-top:3px">P.M.B 001, Akungba-Akoko, Ondo State, Nigeria</div>
                 <div style="font-size:10px;color:var(--ink-4);margin-top:1px;font-style:italic">For Learning and Service</div>
             </div>
         </div>
-        <div class="doc-tag">CSC 499 — Project Documentation</div>
-        <h2>Secure Examination Verification System</h2>
+        <div class="doc-tag">CSC 499 — SAVES Project Documentation</div>
+        <h2>SAVES — Secure Examination Verification System</h2>
         <p>
             Design and Development of a Secure Examination Verification System Using QR Code Technology —
             CSC 499 Final Year Project, Faculty of Computing, Adekunle Ajasin University.
@@ -496,7 +496,7 @@
             <div class="doc-chip"><span class="dot"></span> System Operational</div>
             <div class="doc-chip">Adekunle Ajasin University</div>
             <div class="doc-chip">2025 / 2026 — Semester 1</div>
-            <div class="doc-chip">CSC 499 Seminar</div>
+            <div class="doc-chip">CSC 499 Project Documentation</div>
         </div>
     </div>
 
@@ -508,10 +508,9 @@
             <div class="doc-section-label">01 — About the Institution</div>
             <h3>Adekunle Ajasin University, Akungba-Akoko</h3>
             <p>
-                CERNIX was developed as a final-year project by a team of undergraduate students from
+                SAVES (Secure Examination Verification System) was developed as a final-year project by a team of undergraduate students from
                 the Department of Computer Science, Adekunle Ajasin University (AAUA), Akungba-Akoko, Ondo State.
-                The project addresses a longstanding operational challenge at the institutional level:
-                manual, paper-based exam admission — which is slow, error-prone, and impossible to audit.
+                The platform replaces fragmented, paper-based examination clearance and attendance sheets with a unified, server-verified workflow.
             </p>
             <div class="doc-info-block">
                 <div class="doc-info-row">
@@ -540,7 +539,7 @@
                 </div>
                 <div class="doc-info-row">
                     <div class="dir-key">Course</div>
-                    <div class="dir-val">CSC 499 — Project Proposal (Seminar)</div>
+                    <div class="dir-val">CSC 499 — Final Year Project</div>
                 </div>
                 <div class="doc-info-row">
                     <div class="dir-key">Project title</div>
@@ -548,11 +547,11 @@
                 </div>
                 <div class="doc-info-row">
                     <div class="dir-key">System name</div>
-                    <div class="dir-val">CERNIX — Cryptographic Exam Registration and Notification with Integrated X-verification</div>
+                    <div class="dir-val">SAVES — Secure Examination Verification System</div>
                 </div>
                 <div class="doc-info-row">
                     <div class="dir-key">Project type</div>
-                    <div class="dir-val">Final Year Seminar Paper — CSC 499</div>
+                    <div class="dir-val">Final Year Project &amp; Documentation — CSC 499</div>
                 </div>
             </div>
         </div>
@@ -560,12 +559,12 @@
         {{-- ── 2. System Purpose ────────────────────────────── --}}
         <div class="doc-section">
             <div class="doc-section-label">02 — System Purpose</div>
-            <h3>Why CERNIX was built</h3>
+            <h3>Why SAVES was built</h3>
             <p>
-                Exam access often depends on paper rosters, ID cards, payment clearance checks,
+                Exam access often depends on paper rosters, ID cards, manual payment checks,
                 and handwritten exam slips. This creates queues, room for impersonation, and weak
-                audit records. CERNIX links student identity, payment status, timetable context, and a
-                server-verifiable QR exam pass in one controlled workflow.
+                audit records. SAVES links official registry identity, examination payment configuration, confirmed candidate registers,
+                and course-specific single-use QR Access IDs in one auditable operational platform.
             </p>
             <div class="doc-cards">
                 <div class="doc-card">
@@ -574,7 +573,7 @@
                     </div>
                     <div class="card-label">Problem — Forgery</div>
                     <div class="card-title">Paper slips can be forged</div>
-                    <div class="card-desc">Signatures can be copied, photographs borrowed, and names checked off twice. CERNIX verifies access from the server instead of trusting paper slips.</div>
+                    <div class="card-desc">Signatures can be copied, photographs borrowed, and names checked off twice. SAVES verifies encrypted QR Access IDs from the server against approved identity photos and confirmed registers.</div>
                 </div>
                 <div class="doc-card">
                     <div class="card-icon">
@@ -582,7 +581,7 @@
                     </div>
                     <div class="card-label">Problem — Speed</div>
                     <div class="card-title">Manual checks slow entry</div>
-                    <div class="card-desc">A scanner-based workflow helps examiners verify access consistently without rechecking paper records at the door.</div>
+                    <div class="card-desc">Examiners scan candidates at the hall entrance with immediate visual confirmation, separated entry and submission tracking, and instant fallback roster lookup.</div>
                 </div>
                 <div class="doc-card">
                     <div class="card-icon">
@@ -590,7 +589,7 @@
                     </div>
                     <div class="card-label">Problem — Auditability</div>
                     <div class="card-title">No verifiable audit trail</div>
-                    <div class="card-desc">Paper records cannot prove who admitted whom and when. CERNIX records scan decisions and admin activity for later review.</div>
+                    <div class="card-desc">Paper records cannot prove who admitted whom and when. SAVES records entrance checks, script submissions, rejections, duplicate attempts, and administrative approvals.</div>
                 </div>
                 <div class="doc-card">
                     <div class="card-icon">
@@ -598,26 +597,25 @@
                     </div>
                     <div class="card-label">Problem — Duplication</div>
                     <div class="card-title">Shared passes go undetected</div>
-                    <div class="card-desc">A QR screenshot sent to another person cannot be caught manually. CERNIX marks the exam pass as already scanned after the first approval.</div>
+                    <div class="card-desc">A QR screenshot shared between students cannot be caught manually. SAVES binds each QR Access ID to a single student and single course paper, flagging repeat scans immediately.</div>
                 </div>
             </div>
         </div>
 
         {{-- ── 3. How Verification Works ────────────────────── --}}
         <div class="doc-section">
-            <div class="doc-section-label">03 — Cryptographic Foundation</div>
-            <h3>How the system stays secure</h3>
+            <div class="doc-section-label">03 — Cryptographic &amp; Examination Architecture</div>
+            <h3>Overall Examinations, Shared Fees &amp; Independent Course Passes</h3>
             <p>
-                CERNIX keeps QR verification server-controlled. Student passes are generated by the
-                application and checked against the exam pass state before a student is admitted.
+                SAVES distinguishes between an overall examination arrangement (holding shared administrative configuration such as an examination reference code and shared Remita RRR/payment policy) and individual course papers. While payment verification may apply across the overall examination or session, each course paper retains its own schedule, venue, examiner assignment, confirmed candidate register, attendance log, and cryptographically bound QR Access ID.
             </p>
             <div class="doc-code">
-<span class="c-comment">// High-level verification flow</span>
-<span class="c-key">1.</span> Confirm student, session, timetable, and payment state.
-<span class="c-key">2.</span> Issue a protected one-time QR exam pass.
-<span class="c-key">3.</span> Examiner scans the pass at the venue.
-<span class="c-key">4.</span> Server verifies pass state and records the decision.
-<span class="c-ok">APPROVED / REJECTED / DUPLICATE</span>
+<span class="c-comment">// Server-enforced verification pipeline</span>
+<span class="c-key">1.</span> Validate candidate against Official Student Registry &amp; approved identity photos.
+<span class="c-key">2.</span> Verify overall examination / session Remita RRR or fee clearance policy once.
+<span class="c-key">3.</span> Enforce confirmed per-course register and issue an isolated course QR Access ID.
+<span class="c-key">4.</span> Examiner scans pass at hall entrance (entry) and script collection (submission).
+<span class="c-ok">VERIFIED / REJECTED / DUPLICATE &rarr; Append-only audit &amp; attendance trace</span>
             </div>
             <div class="doc-cards">
                 <div class="doc-card emerald">
@@ -655,10 +653,9 @@
                 <div class="doc-step">
                     <div class="step-num">01</div>
                     <div class="step-body">
-                        <div class="step-title">Student Registration</div>
+                        <div class="step-title">Student Onboarding &amp; Identity Verification</div>
                         <div class="step-desc">
-                            The student selects faculty, department, and level, then enters the last three student-number digits.
-                            CERNIX generates the matric number, checks the student record, and confirms the required fee/payment state.
+                            The student enters their matriculation number to look up their record on the Official Student Registry, sets a password, captures their school ID card and live selfie, and uploads a resized profile photograph for admin approval.
                         </div>
                         <span class="step-tag student">Student action</span>
                     </div>
@@ -779,8 +776,8 @@
                 <div class="doc-info-row">
                     <div class="dir-key">Student</div>
                     <div class="dir-val">
-                        <strong>Register · Receive QR · Walk in.</strong><br>
-                        <span style="font-size:12px;color:var(--ink-3);margin-top:3px;display:block">Selects faculty, department, level, and student number. CERNIX generates the matric number and displays the QR exam pass after validation.</span>
+                        <strong>Verify Identity · Receive Per-Course QR · Attend.</strong><br>
+                        <span style="font-size:12px;color:var(--ink-3);margin-top:3px;display:block">Validates matriculation number against the official registry, uploads identity documents for approval, and generates printable A4 course-specific QR Access IDs.</span>
                     </div>
                 </div>
                 <div class="doc-info-row">
@@ -868,7 +865,7 @@
             <div class="doc-section-label">09 — Development Team</div>
             <h3>Built by final-year students</h3>
             <p>
-                CERNIX was designed, developed, and tested by a team of six final-year Computer Science
+                SAVES was designed, developed, and tested by a team of six final-year Computer Science
                 students, Faculty of Computing, Adekunle Ajasin University, Akungba-Akoko.
             </p>
 
@@ -907,7 +904,7 @@
             <div class="doc-section-label">10 — Project Media</div>
             <h3>Me and my coursemates at AGRIC LT after our project proposal defense.</h3>
             <p>
-                This image is included as project documentation/context media showing the team after the CERNIX project proposal defense.
+                This image is included as project documentation/context media showing the team after the SAVES project proposal defense.
                 It is not used as student identity/passport media.
             </p>
             <div class="doc-media-grid">
@@ -952,7 +949,7 @@
 
     {{-- Footer --}}
     <div class="doc-footer">
-        <span>CERNIX v1.0</span>
+        <span>SAVES v2.0</span>
         <span class="sep">·</span>
         <span>Adekunle Ajasin University, Akungba-Akoko</span>
         <span class="sep">·</span>

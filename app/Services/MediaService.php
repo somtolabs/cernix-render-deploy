@@ -27,10 +27,10 @@ class MediaService
      */
     public const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
-    /** Longest-edge cap after resize. Largest render is the 120px scan-result avatar at 3x DPI. */
-    public const MAX_EDGE_PX = 1200;
+    /** Longest-edge cap after resize. Kept compact for fast upload & decoding at 3x DPI. */
+    public const MAX_EDGE_PX = 1000;
 
-    public const WEBP_QUALITY = 82;
+    public const WEBP_QUALITY = 80;
 
     /** Purposes whose files must never be reachable by a permanent URL. */
     private const PRIVATE_PURPOSES = [
@@ -78,7 +78,8 @@ class MediaService
     ): Media {
         $this->assertUploadIsUsable($file);
 
-        [$binary, $mime, $extension, $width, $height] = $this->process($file);
+        $maxEdge = $purpose === Media::PURPOSE_PROFILE_PHOTO ? 800 : self::MAX_EDGE_PX;
+        [$binary, $mime, $extension, $width, $height] = $this->process($file, $maxEdge);
 
         $disk = $this->diskFor($purpose);
         $key = $this->generateStorageKey($purpose, $extension);
@@ -206,7 +207,7 @@ class MediaService
      *
      * @return array{0:string,1:string,2:string,3:?int,4:?int} binary, mime, ext, width, height
      */
-    private function process(UploadedFile $file): array
+    private function process(UploadedFile $file, int $maxEdge = self::MAX_EDGE_PX): array
     {
         $raw = @file_get_contents($file->getRealPath());
 
@@ -227,7 +228,7 @@ class MediaService
             throw new RuntimeException('That file is not a readable image. Please upload a JPG, PNG or WebP photo.');
         }
 
-        $image->scaleDown(width: self::MAX_EDGE_PX, height: self::MAX_EDGE_PX);
+        $image->scaleDown(width: $maxEdge, height: $maxEdge);
 
         $encoded = (string) $image->toWebp(self::WEBP_QUALITY);
 

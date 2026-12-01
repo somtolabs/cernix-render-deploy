@@ -79,7 +79,22 @@
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
             <span class="ex-ref-chip">{{ $exam->reference_code }}</span>
             <span class="admin-status blue">{{ $typeLabel }}</span>
-            <span class="admin-status {{ $exam->status === 'active' ? 'green' : ($exam->status === 'cancelled' ? 'red' : 'neutral') }}">{{ ucfirst($exam->status) }}</span>
+            @if(($summary['operational_courses'] ?? 0) > 0)
+                <span class="admin-status green">Current Examination ({{ $summary['operational_courses'] }} active)</span>
+            @elseif(($summary['upcoming_courses'] ?? 0) > 0)
+                <span class="admin-status amber">Upcoming Examinations ({{ $summary['upcoming_courses'] }})</span>
+            @elseif(($summary['recent_courses'] ?? 0) > 0)
+                <span class="admin-status blue">Recently Completed</span>
+            @elseif($summary['has_all_elapsed'] ?? false)
+                <span class="admin-status neutral">Historical / Previous</span>
+            @else
+                <span class="admin-status {{ $exam->status === 'active' ? 'green' : ($exam->status === 'cancelled' ? 'red' : 'neutral') }}">{{ ucfirst($exam->status) }}</span>
+            @endif
+            @if(!empty($exam->shared_rrr_reference))
+                <span class="admin-status green mono">Shared RRR: {{ $exam->shared_rrr_reference }}</span>
+            @elseif(($exam->payment_required ?? null) === 0 || ($exam->payment_required ?? null) === false)
+                <span class="admin-status neutral">Payment Not Required</span>
+            @endif
         </div>
         <h1>{{ $exam->title }}</h1>
         <p>
@@ -160,10 +175,23 @@
                             @php
                                 $regConfirmed = ($c->register_status ?? 'incomplete') === 'confirmed';
                                 $tStr = substr((string) $c->start_time, 0, 5) . ($c->end_time ? '–' . substr((string) $c->end_time, 0, 5) : ' (No End Time)');
+                                $cts = $c->time_status ?? null;
+                                $ctsColor = match($cts?->state) {
+                                    'in_progress', 'early_scanning' => 'green',
+                                    'late_scanning', 'upcoming' => 'amber',
+                                    'completed', 'ended' => 'blue',
+                                    'cancelled', 'invalid_schedule' => 'red',
+                                    default => 'neutral',
+                                };
                             @endphp
                             <tr>
                                 <td>
-                                    <strong class="mono" style="color:var(--navy);font-size:13px">{{ $c->course_code }}</strong>
+                                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                                        <strong class="mono" style="color:var(--navy);font-size:13px">{{ $c->course_code }}</strong>
+                                        @if($cts)
+                                            <span class="admin-status {{ $ctsColor }}" style="font-size:10px">{{ $cts->badge_label }}</span>
+                                        @endif
+                                    </div>
                                     <div style="font-size:12px;color:var(--ink-2);margin-top:2px">{{ $c->course_title ?: 'Untitled paper' }}</div>
                                 </td>
                                 <td>
@@ -171,8 +199,8 @@
                                     <div style="font-size:11px;color:var(--ink-3)">{{ $c->level }} Level</div>
                                 </td>
                                 <td>
-                                    <div class="mono" style="font-size:12px">{{ \Illuminate\Support\Carbon::parse($c->exam_date)->format('d M Y') }} &middot; {{ $tStr }}</div>
-                                    <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">{{ $c->venue }}</div>
+                                    <div class="mono" style="font-size:12px">{{ \Illuminate\Support\Carbon::parse($c->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('d M Y') }} &middot; {{ $tStr }}</div>
+                                    <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">{{ $c->venue }}@if($cts?->relative_label) &middot; {{ $cts->relative_label }}@endif</div>
                                 </td>
                                 <td>{{ $c->examiner_name ?? 'Unassigned' }}</td>
                                 <td>
@@ -182,7 +210,7 @@
                                     </div>
                                 </td>
                                 <td>
-                                    <span class="mono">{{ $c->present_count }}</span> present &middot; <span class="mono" style="color:var(--emerald)">{{ $c->submitted_count }}</span> sub.
+                                    <span class="mono">{{ $c->present_count }}</span> {{ $cts?->hasElapsed() ? 'was present' : 'present' }} &middot; <span class="mono" style="color:var(--emerald)">{{ $c->submitted_count }}</span> sub.
                                 </td>
                                 <td style="text-align:right;white-space:nowrap">
                                     <a class="admin-action ghost" href="{{ route('admin.attendance', ['timetable_id' => $c->id, 'examination_id' => $exam->id]) }}" style="min-height:30px;padding:0 10px;font-size:11px">Attendance</a>
@@ -196,20 +224,35 @@
 
             <div class="ex-mobile-list">
                 @foreach($courses as $c)
-                    @php $regConfirmed = ($c->register_status ?? 'incomplete') === 'confirmed'; @endphp
+                    @php
+                        $regConfirmed = ($c->register_status ?? 'incomplete') === 'confirmed';
+                        $cts = $c->time_status ?? null;
+                        $ctsColor = match($cts?->state) {
+                            'in_progress', 'early_scanning' => 'green',
+                            'late_scanning', 'upcoming' => 'amber',
+                            'completed', 'ended' => 'blue',
+                            'cancelled', 'invalid_schedule' => 'red',
+                            default => 'neutral',
+                        };
+                    @endphp
                     <div class="ex-mobile-card">
                         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
                             <div>
-                                <strong class="mono" style="color:var(--navy);font-size:13.5px">{{ $c->course_code }}</strong>
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                                    <strong class="mono" style="color:var(--navy);font-size:13.5px">{{ $c->course_code }}</strong>
+                                    @if($cts)
+                                        <span class="admin-status {{ $ctsColor }}" style="font-size:10px">{{ $cts->badge_label }}</span>
+                                    @endif
+                                </div>
                                 <div style="font-size:12.5px;font-weight:700;color:var(--ink)">{{ $c->course_title ?: 'Untitled paper' }}</div>
                             </div>
                             <span class="admin-status {{ $regConfirmed ? 'green' : 'amber' }}">{{ $regConfirmed ? 'Confirmed' : 'Incomplete' }}</span>
                         </div>
                         <div style="font-size:11.5px;color:var(--ink-3)">
-                            {{ $c->dept_name ?? 'N/A' }} ({{ $c->level }}L) &middot; {{ \Illuminate\Support\Carbon::parse($c->exam_date)->format('d M Y') }} {{ substr((string) $c->start_time, 0, 5) }}&ndash;{{ $c->end_time ? substr((string) $c->end_time, 0, 5) : '' }} &middot; {{ $c->venue }}
+                            {{ $c->dept_name ?? 'N/A' }} ({{ $c->level }}L) &middot; {{ \Illuminate\Support\Carbon::parse($c->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('d M Y') }} {{ substr((string) $c->start_time, 0, 5) }}&ndash;{{ $c->end_time ? substr((string) $c->end_time, 0, 5) : 'TBA' }} &middot; {{ $c->venue }}@if($cts?->relative_label) &middot; {{ $cts->relative_label }}@endif
                         </div>
                         <div style="font-size:11.5px;color:var(--ink-2)">
-                            {{ $c->eligible_count }} eligible &middot; {{ $c->present_count }} present &middot; {{ $c->submitted_count }} submitted &middot; Examiner: {{ $c->examiner_name ?? 'Unassigned' }}
+                            {{ $c->eligible_count }} eligible &middot; {{ $c->present_count }} {{ $cts?->hasElapsed() ? 'was present' : 'present' }} &middot; {{ $c->submitted_count }} submitted &middot; Examiner: {{ $c->examiner_name ?? 'Unassigned' }}
                         </div>
                         <div style="display:flex;gap:8px;flex-wrap:wrap">
                             <a class="admin-action ghost" href="{{ route('admin.attendance', ['timetable_id' => $c->id, 'examination_id' => $exam->id]) }}" style="flex:1;justify-content:center;min-height:34px;font-size:11.5px">Attendance</a>
@@ -313,15 +356,18 @@
     </div>
 </section>
 
-{{-- Edit Parent Defaults / Detach Examination --}}
+{{-- Edit Shared Configuration, Payment Settings & Parent Defaults --}}
 <section class="admin-section">
     <div class="admin-section-head">
-        <h2>Examination Arrangement Settings &amp; Inherited Defaults</h2>
-        <span>Updating parent defaults applies only to newly added courses</span>
+        <h2>Overall Examination Settings &amp; Shared Remita Configuration</h2>
+        <span>Applies across the examination arrangement; individual papers remain independently configurable</span>
     </div>
     <div class="admin-section-body">
         <form method="POST" action="{{ route('admin.examinations.update', $exam->id) }}">
             @csrf @method('PUT')
+            @php
+                $curPayRule = old('payment_required', ($exam->payment_required ?? null) === null ? 'inherit' : ((int) $exam->payment_required === 1 ? '1' : '0'));
+            @endphp
             <div class="ex-form-grid">
                 <div class="ex-field ex-c4">
                     <label>Examination Reference <span style="color:var(--red)">*</span></label>
@@ -338,6 +384,28 @@
                             <option value="{{ $st }}" @selected($exam->status === $st)>{{ ucfirst($st) }}</option>
                         @endforeach
                     </select>
+                </div>
+                <div class="ex-field ex-c4">
+                    <label>Shared Fee Policy</label>
+                    <select name="payment_required">
+                        <option value="inherit" @selected((string)$curPayRule === 'inherit')>Follow Category Policy</option>
+                        <option value="1" @selected((string)$curPayRule === '1')>Payment Required Across Papers</option>
+                        <option value="0" @selected((string)$curPayRule === '0')>Payment Not Required</option>
+                    </select>
+                    <p class="helper">QR Access IDs remain strictly course-specific regardless of fee sharing.</p>
+                </div>
+                <div class="ex-field ex-c4">
+                    <label>Shared Remita RRR Reference</label>
+                    <input name="shared_rrr_reference" class="mono" value="{{ old('shared_rrr_reference', $exam->shared_rrr_reference ?? '') }}" placeholder="e.g. TEST-DEMO or shared RRR" style="text-transform:uppercase">
+                    <p class="helper">Optional examination-level RRR inherited by papers in this sitting.</p>
+                </div>
+                <div class="ex-field ex-c4">
+                    <label>Remita Service Type ID</label>
+                    <input name="remita_service_type_id" class="mono" value="{{ old('remita_service_type_id', $exam->remita_service_type_id ?? '') }}" placeholder="Optional service type">
+                </div>
+                <div class="ex-field ex-c4">
+                    <label>Examination Fee Override (₦)</label>
+                    <input type="number" step="0.01" min="0" name="expected_fee_amount" value="{{ old('expected_fee_amount', $exam->expected_fee_amount ?? '') }}" placeholder="Department default">
                 </div>
                 <div class="ex-field ex-c4">
                     <label>Default Department</label>

@@ -9,6 +9,7 @@ use App\Services\CryptoService;
 use App\Services\ExamPassService;
 use App\Services\QrTokenService;
 use App\Support\DepartmentFees;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -34,32 +35,47 @@ class StudentDashboardController extends Controller
         return $this->portalView($request, 'student.profile', 'profile');
     }
 
-    public function uploadPhoto(Request $request): RedirectResponse
+    public function uploadPhoto(Request $request): JsonResponse|RedirectResponse
     {
         $payload = $this->dashboardPayload($request);
         if ($payload instanceof RedirectResponse) {
-            return $payload;
+            return $request->expectsJson()
+                ? response()->json(['success' => false, 'message' => 'Session expired. Please sign in to complete your photo upload.'], 401)
+                : $payload;
         }
 
         // Profile photo is permanent once locked. Block re-uploads unless an admin has
         // approved a change request (which clears profile_photo_locked_at).
-        if (Schema::hasColumn('students', 'profile_photo_locked_at') && ! empty($payload['student']->profile_photo_locked_at)) {
-            return back()->withErrors(['profile_photo' => 'Your profile photo is locked. Submit a change request for admin review before uploading a new photo.']);
+        $studentCols = array_flip(Schema::getColumnListing('students'));
+        if (isset($studentCols['profile_photo_locked_at']) && ! empty($payload['student']->profile_photo_locked_at)) {
+            $lockedMsg = 'Your profile photo is locked. Submit a change request for admin review before uploading a new photo.';
+            return $request->expectsJson()
+                ? response()->json(['success' => false, 'message' => $lockedMsg], 422)
+                : back()->withErrors(['profile_photo' => $lockedMsg]);
         }
 
         $request->validate([
-            'profile_photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:4096'],
+            'profile_photo' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:4096'],
         ]);
 
-        $profilePhotoPath = $this->storeProfilePhoto($request, $payload['student']->matric_no);
+        try {
+            $profilePhotoPath = $this->storeProfilePhoto($request, $payload['student']->matric_no);
+        } catch (Throwable $e) {
+            $msg = $e instanceof RuntimeException ? $e->getMessage() : 'We could not process that photograph. Please try again.';
+            return $request->expectsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 422)
+                : back()->withErrors(['profile_photo' => $msg]);
+        }
 
         $updates = ['updated_at' => now()];
-        if (Schema::hasColumn('students', 'profile_photo_path')) {
+        if (isset($studentCols['profile_photo_path'])) {
             $updates['profile_photo_path'] = $profilePhotoPath;
         }
-        // Re-lock the photo the moment a new one is saved.
-        if (Schema::hasColumn('students', 'profile_photo_locked_at')) {
+        if (isset($studentCols['profile_photo_locked_at'])) {
             $updates['profile_photo_locked_at'] = now();
+        }
+        if (isset($studentCols['photo_status']) && ($payload['student']->photo_status ?? '') === 'pending_photo_upload' && ! empty($payload['student']->photo_path)) {
+            $updates['photo_status'] = 'pending_admin_approval';
         }
 
         DB::table('students')
@@ -74,7 +90,13 @@ class StudentDashboardController extends Controller
             ['session_id' => $payload['student']->session_id, 'profile_photo_path' => $profilePhotoPath]
         );
 
-        return back()->with('status', 'Profile photo updated and locked.');
+        return $request->expectsJson()
+            ? response()->json([
+                'success'      => true,
+                'message'      => 'Profile photo uploaded and locked.',
+                'redirect_url' => route('student.dashboard'),
+            ])
+            : back()->with('status', 'Profile photo updated and locked.');
     }
 
     public function profilePhotoChangeRequestStore(Request $request): RedirectResponse
@@ -290,19 +312,25 @@ class StudentDashboardController extends Controller
         ]);
 
         $selectedExam = $payload['coursePasses']->firstWhere('id', (int) $data['timetable_id']);
-        $paymentRequired = $selectedExam ? $this->examRequiresPayment($selectedExam) : true;
-        $hasVerifiedPayment = $this->paymentQuery(
-            $payload['student']->matric_no,
-            (int) $payload['student']->session_id
-        )->exists();
+        if ($selectedExam && ! empty($selectedExam->qr_token) && ($selectedExam->qr_status ?? '') === 'Generated / Unused') {
+            return redirect()->route('student.exam-access-id.course', ['timetable' => $selectedExam->id])
+                ->with('status', 'Pass already generated for ' . $selectedExam->course_code . '.');
+        }
 
-        if ($paymentRequired && ! $hasVerifiedPayment && trim((string) ($data['rrr_number'] ?? '')) === '') {
+        $paymentRequired = $selectedExam
+            ? (bool) ($selectedExam->payment_required_effective ?? $this->examRequiresPayment($selectedExam))
+            : true;
+        $isPaymentCleared = $selectedExam ? (bool) ($selectedExam->payment_cleared ?? false) : false;
+
+        if ($paymentRequired && ! $isPaymentCleared && trim((string) ($data['rrr_number'] ?? '')) === '') {
             return back()
                 ->withErrors(['rrr_number' => 'Enter the RRR used for this exam session.'])
                 ->withInput($request->except('rrr_number'));
         }
 
-        $expectedAmount = DepartmentFees::amountForDepartment($payload['student']->dept_name ?? null);
+        $expectedAmount = (! empty($selectedExam->exam_expected_fee_amount) && (float) $selectedExam->exam_expected_fee_amount > 0)
+            ? (float) $selectedExam->exam_expected_fee_amount
+            : DepartmentFees::amountForDepartment($payload['student']->dept_name ?? null);
         if ($paymentRequired && $expectedAmount <= 0) {
             return back()
                 ->withErrors(['rrr_number' => 'A course QR pass could not be generated because your school fee is not configured.'])
@@ -365,18 +393,17 @@ class StudentDashboardController extends Controller
             return redirect()->route('student.exam-access-id.course', ['timetable' => $timetable]);
         }
 
-        $paymentRequired = $this->examRequiresPayment($selectedExam);
-        $hasVerifiedPayment = $this->paymentQuery(
-            $payload['student']->matric_no,
-            (int) $payload['student']->session_id
-        )->exists();
+        $paymentRequired = (bool) ($selectedExam->payment_required_effective ?? $this->examRequiresPayment($selectedExam));
+        $isPaymentCleared = (bool) ($selectedExam->payment_cleared ?? false);
 
-        if ($paymentRequired && ! $hasVerifiedPayment) {
+        if ($paymentRequired && ! $isPaymentCleared) {
             return redirect()->route('student.dashboard')
                 ->with('exam_pass_error', 'Payment is required before you can generate this pass. Enter your RRR on the Exam Passes page.');
         }
 
-        $expectedAmount = DepartmentFees::amountForDepartment($payload['student']->dept_name ?? null);
+        $expectedAmount = (! empty($selectedExam->exam_expected_fee_amount) && (float) $selectedExam->exam_expected_fee_amount > 0)
+            ? (float) $selectedExam->exam_expected_fee_amount
+            : DepartmentFees::amountForDepartment($payload['student']->dept_name ?? null);
         if ($paymentRequired && $expectedAmount <= 0) {
             return redirect()->route('student.dashboard')
                 ->with('exam_pass_error', 'A course QR pass could not be generated because your school fee is not configured.');
@@ -627,9 +654,10 @@ class StudentDashboardController extends Controller
         $qrToken = $selectedTimetableId
             ? $tokens->first(fn ($candidate) => (int) ($candidate->timetable_id ?? 0) === $selectedTimetableId)
             : $tokens->first();
-        $paymentRecord = $this->paymentQuery($student->matric_no, (int) $sessionId)
+        $sessionPayments = $this->paymentQuery($student->matric_no, (int) $sessionId)
             ->orderByDesc('verified_at')
-            ->first();
+            ->get();
+        $paymentRecord = $sessionPayments->first();
 
         $qrSvg = null;
         if ($includeQrSvg && $qrToken) {
@@ -655,9 +683,11 @@ class StudentDashboardController extends Controller
 
             $hasRegisterStatusCol = Schema::hasColumn('timetables', 'register_status');
             $hasExaminations      = Schema::hasTable('examinations') && Schema::hasColumn('timetables', 'examination_id');
+            $hasExaminerCol       = Schema::hasColumn('timetables', 'examiner_id') && Schema::hasTable('examiners');
 
             $rawTimetables = DB::table('timetables')
                 ->when($hasExaminations, fn ($q) => $q->leftJoin('examinations', 'timetables.examination_id', '=', 'examinations.id'))
+                ->when($hasExaminerCol, fn ($q) => $q->leftJoin('examiners', 'timetables.examiner_id', '=', 'examiners.examiner_id'))
                 ->where('timetables.exam_session_id', $sessionId)
                 ->where('timetables.status', '!=', 'cancelled')
                 ->where(function ($q) use ($student, $enrolledTimetableIds, $hasRegisterStatusCol) {
@@ -678,7 +708,14 @@ class StudentDashboardController extends Controller
                 })
                 ->select(
                     'timetables.*',
-                    ...($hasExaminations ? ['examinations.title as examination_title', 'examinations.reference_code as examination_reference'] : [])
+                    ...($hasExaminerCol ? ['examiners.full_name as examiner_name'] : []),
+                    ...($hasExaminations ? [
+                        'examinations.title as examination_title',
+                        'examinations.reference_code as examination_reference',
+                        ...(Schema::hasColumn('examinations', 'payment_required') ? ['examinations.payment_required as exam_payment_required'] : []),
+                        ...(Schema::hasColumn('examinations', 'shared_rrr_reference') ? ['examinations.shared_rrr_reference as exam_shared_rrr_reference'] : []),
+                        ...(Schema::hasColumn('examinations', 'expected_fee_amount') ? ['examinations.expected_fee_amount as exam_expected_fee_amount'] : []),
+                    ] : [])
                 )
                 ->orderBy('timetables.exam_date')
                 ->orderBy('timetables.start_time')
@@ -692,9 +729,13 @@ class StudentDashboardController extends Controller
                     ->pluck('cnt', 'timetable_id')
                 : collect();
 
+            $timeService = app(\App\Services\AssessmentTimeService::class);
+            $lagosNow = $timeService->getNow();
+
             $timetableEntries = $rawTimetables
-                ->map(function ($exam) use ($hasRegisterStatusCol, $hasRosterTable, $rosterCountsByTimetable) {
+                ->map(function ($exam) use ($hasRegisterStatusCol, $hasRosterTable, $rosterCountsByTimetable, $timeService, $lagosNow) {
                     $exam->canonical_type = \App\Services\AssessmentTimeService::normalizeType($exam->assessment_type ?? null);
+                    $exam->time_status = $timeService->getStatus($exam, $lagosNow);
 
                     $isConfirmed = $hasRegisterStatusCol ? ($exam->register_status === 'confirmed') : false;
                     $hasRoster   = $hasRosterTable ? ((int) $rosterCountsByTimetable->get($exam->id, 0) > 0) : false;
@@ -703,7 +744,7 @@ class StudentDashboardController extends Controller
                         $exam->display_status = 'Register Incomplete';
                         $exam->register_incomplete = true;
                     } else {
-                        $exam->display_status = $this->examStatus($exam);
+                        $exam->display_status = $this->examStatus($exam, $exam->time_status, $lagosNow);
                         $exam->register_incomplete = false;
                     }
 
@@ -712,13 +753,15 @@ class StudentDashboardController extends Controller
                 ->values();
         }
 
+        $timeService ??= app(\App\Services\AssessmentTimeService::class);
+        $lagosNow ??= $timeService->getNow();
+
         $examEntries = $timetableEntries->filter(fn ($e) => \App\Services\AssessmentTimeService::isExam($e->assessment_type ?? null))->values();
         $testEntries = $timetableEntries->filter(fn ($e) => \App\Services\AssessmentTimeService::isTest($e->assessment_type ?? null))->values();
         $makeupEntries = $timetableEntries->filter(fn ($e) => \App\Services\AssessmentTimeService::isMakeup($e->assessment_type ?? null))->values();
 
         $nextExam = $timetableEntries
-            ->filter(fn ($exam) => $exam->status !== 'cancelled' && Carbon::parse($exam->exam_date . ' ' . $exam->start_time)->greaterThanOrEqualTo(now()->subMinutes(30)))
-            ->first();
+            ->first(fn ($exam) => $exam->time_status?->isActiveOrUpcoming() ?? false);
         $boundTimetableId = $qrToken && Schema::hasColumn('qr_tokens', 'timetable_id')
             ? data_get($qrToken, 'timetable_id')
             : null;
@@ -737,7 +780,10 @@ class StudentDashboardController extends Controller
                 ->keyBy(fn ($r) => (int) $r->timetable_id)
             : collect();
 
-        $coursePasses = $timetableEntries->map(function ($exam) use ($tokensByTimetable, $attendanceByTimetable) {
+        $profileApproved = ($student->photo_status ?? 'pending_photo_upload') === 'approved';
+        $hasExamIdOnPayments = Schema::hasTable('payment_records') && Schema::hasColumn('payment_records', 'examination_id');
+
+        $coursePasses = $timetableEntries->map(function ($exam) use ($tokensByTimetable, $attendanceByTimetable, $sessionPayments, $timeService, $profileApproved, $hasExamIdOnPayments) {
             $exam->qr_token = $tokensByTimetable->get((int) $exam->id);
             $exam->qr_status = match (strtoupper((string) ($exam->qr_token->status ?? ''))) {
                 'UNUSED' => 'Generated / Unused',
@@ -745,8 +791,65 @@ class StudentDashboardController extends Controller
                 'REVOKED' => 'Unavailable',
                 default => 'Not Generated',
             };
-            $exam->payment_required_effective = $this->examRequiresPayment($exam);
-            $exam->payment_label = $exam->payment_required_effective ? 'Payment required' : 'Payment not required';
+            $parentExamObj = property_exists($exam, 'exam_payment_required')
+                ? (object) ['payment_required' => $exam->exam_payment_required]
+                : null;
+            $exam->payment_required_effective = \App\Services\AssessmentTimeService::requiresPayment($exam, $parentExamObj);
+            $exam->has_shared_exam_rrr = ! empty($exam->exam_shared_rrr_reference ?? null);
+
+            $examId = ! empty($exam->examination_id) ? (int) $exam->examination_id : null;
+            $matchingPayment = $sessionPayments->first(function ($candidate) use ($examId, $hasExamIdOnPayments) {
+                if (! $hasExamIdOnPayments) {
+                    return true;
+                }
+                $payExamId = $candidate->examination_id ?? null;
+                if ($payExamId === null) {
+                    return true;
+                }
+
+                return $examId !== null && (int) $payExamId === $examId;
+            });
+
+            $exam->matching_payment = $matchingPayment;
+            $exam->payment_status_key = match (true) {
+                ! $exam->payment_required_effective => 'not_required',
+                $matchingPayment !== null && $examId !== null && (int) ($matchingPayment->examination_id ?? 0) === $examId => 'verified_exam',
+                $matchingPayment !== null => 'verified_session',
+                $exam->has_shared_exam_rrr => 'shared_configured',
+                default => 'required',
+            };
+            $exam->payment_cleared = $exam->payment_status_key !== 'required';
+            $exam->payment_label = match ($exam->payment_status_key) {
+                'not_required' => 'Payment not required',
+                'verified_exam' => 'Payment verified for this examination',
+                'verified_session' => 'Payment verified for this session',
+                'shared_configured' => 'Shared examination RRR configured',
+                default => 'Payment required',
+            };
+
+            $timeEligibility = $timeService->checkPassEligibility($exam, $exam->time_status ?? null);
+            $exam->pass_time_allowed = (bool) $timeEligibility['allowed'];
+            $exam->pass_time_block_reason = $timeEligibility['reason'];
+
+            $hasUsablePass = $exam->qr_token && in_array($exam->qr_status, ['Generated / Unused', 'Used'], true);
+            $exam->pass_eligibility = match (true) {
+                $hasUsablePass => 'ready',
+                $exam->qr_status === 'Unavailable' => 'revoked',
+                ! empty($exam->register_incomplete) => 'register_incomplete',
+                ! $exam->pass_time_allowed => 'time_blocked',
+                ! $profileApproved => 'profile_pending',
+                ! $exam->payment_cleared => 'payment_required',
+                default => 'eligible',
+            };
+            $exam->pass_block_reason = match ($exam->pass_eligibility) {
+                'revoked' => 'This course QR pass was revoked by an administrator. Contact the examination office.',
+                'register_incomplete' => 'Awaiting register confirmation by admin',
+                'time_blocked' => $exam->pass_time_block_reason,
+                'profile_pending' => 'Profile approval is required before generating an exam pass.',
+                'payment_required' => 'Payment verification is required before generating this course pass.',
+                default => null,
+            };
+
             $exam->attendance_record = $attendanceByTimetable->get((int) $exam->id);
             $exam->duration_label = null;
             if (!empty($exam->start_time) && !empty($exam->end_time)) {
@@ -766,6 +869,51 @@ class StudentDashboardController extends Controller
 
             return $exam;
         });
+
+        $sessionLabel = trim(($activeSession->semester ?? '') . ' ' . ($activeSession->academic_year ?? ''));
+        $examinationGroups = $coursePasses
+            ->groupBy(fn ($exam) => ! empty($exam->examination_id) ? 'exam-' . (int) $exam->examination_id : 'standalone')
+            ->map(function ($papers, string $groupKey) use ($sessionLabel) {
+                $first = $papers->first();
+                $isExam = ! empty($first?->examination_id);
+                $readyCount = $papers->filter(fn ($p) => in_array($p->qr_status ?? '', ['Generated / Unused', 'Used'], true))->count();
+                $eligibleClearedCount = $papers->filter(fn ($p) => ($p->pass_eligibility ?? '') === 'eligible')->count();
+                $manualPayPapers = $papers->filter(fn ($p) => ($p->payment_status_key ?? '') === 'required' && empty($p->qr_token));
+                $anyPayRequired = $papers->contains(fn ($p) => (bool) ($p->payment_required_effective ?? true));
+                $allShared = $papers->filter(fn ($p) => (bool) ($p->payment_required_effective ?? true))
+                    ->every(fn ($p) => ! empty($p->has_shared_exam_rrr));
+                $groupPayment = $papers->pluck('matching_payment')->filter()->first();
+
+                $paymentState = match (true) {
+                    ! $anyPayRequired => 'not_required',
+                    $groupPayment !== null && $isExam && (int) ($groupPayment->examination_id ?? 0) === (int) $first->examination_id => 'verified_exam',
+                    $groupPayment !== null => 'verified_session',
+                    $allShared && $papers->filter(fn ($p) => (bool) ($p->payment_required_effective ?? true))->isNotEmpty() => 'shared_configured',
+                    $manualPayPapers->isEmpty() => 'verified_session',
+                    default => 'required',
+                };
+
+                return (object) [
+                    'key' => $groupKey,
+                    'is_examination' => $isExam,
+                    'examination_id' => $isExam ? (int) $first->examination_id : null,
+                    'title' => $isExam ? ($first->examination_title ?: 'Examination Arrangement') : 'Standalone Assessments',
+                    'reference_code' => $isExam ? ($first->examination_reference ?? null) : null,
+                    'session_label' => $sessionLabel,
+                    'papers' => $papers->values(),
+                    'papers_count' => $papers->count(),
+                    'ready_count' => $readyCount,
+                    'eligible_cleared_count' => $eligibleClearedCount,
+                    'requires_manual_rrr' => $paymentState === 'required' && $papers->contains(fn ($p) => ($p->pass_eligibility ?? '') === 'payment_required'),
+                    'payment_state' => $paymentState,
+                    'payment_cleared' => $paymentState !== 'required',
+                    'shared_rrr_configured' => (bool) ($first?->has_shared_exam_rrr ?? false),
+                    'payment_record' => $groupPayment,
+                ];
+            })
+            ->values();
+
+        $anyManualRrrPending = $examinationGroups->contains(fn ($g) => (bool) $g->requires_manual_rrr);
 
         $statusSummary = [
             'registration' => 'Complete',
@@ -834,6 +982,8 @@ class StudentDashboardController extends Controller
             'testsCount' => $testEntries->count(),
             'makeupsCount' => $makeupEntries->count(),
             'coursePasses' => $coursePasses,
+            'examinationGroups' => $examinationGroups,
+            'anyManualRrrPending' => $anyManualRrrPending,
             'attendanceRecords' => $attendanceByTimetable,
             'nextExam' => $nextExam,
             'passExam' => $passExam,
@@ -841,7 +991,8 @@ class StudentDashboardController extends Controller
             'scanHistory' => $scanHistory,
             'notificationPreview' => $allNotes->take(3),
             'notificationUnreadCount' => $allNotes->filter(fn ($n) => ! $n->student_read_at)->count(),
-            'generatedAt' => now(),
+            'generatedAt' => $lagosNow,
+            'lagosNow' => $lagosNow,
             'photoUrl' => $this->photoUrl($student->photo_path ?? null),
             'profilePhotoChangeRequest' => $profilePhotoChangeRequest,
         ];
@@ -863,7 +1014,11 @@ class StudentDashboardController extends Controller
 
     private function examRequiresPayment(object $exam): bool
     {
-        return \App\Services\AssessmentTimeService::requiresPayment($exam);
+        $parentExamObj = property_exists($exam, 'exam_payment_required')
+            ? (object) ['payment_required' => $exam->exam_payment_required]
+            : null;
+
+        return \App\Services\AssessmentTimeService::requiresPayment($exam, $parentExamObj);
     }
 
     private function settingBoolean(string $key, bool $default): bool
@@ -949,28 +1104,21 @@ class StudentDashboardController extends Controller
         return $note;
     }
 
-    private function examStatus(object $exam): string
+    private function examStatus(object $exam, ?\App\Services\AssessmentTimeStatus $ts = null, ?\Carbon\CarbonInterface $lagosNow = null): string
     {
-        if ($exam->status === 'cancelled') {
-            return 'Cancelled';
-        }
+        $ts ??= app(\App\Services\AssessmentTimeService::class)->getStatus($exam, $lagosNow);
+        $lagosNow ??= app(\App\Services\AssessmentTimeService::class)->getNow();
 
-        if (empty($exam->end_time)) {
-            return 'Schedule Incomplete';
-        }
-
-        $start = Carbon::parse($exam->exam_date . ' ' . $exam->start_time);
-        $end = Carbon::parse($exam->exam_date . ' ' . $exam->end_time);
-
-        if (now()->between($start, $end)) {
-            return 'Today';
-        }
-
-        if ($end->isPast()) {
-            return 'Missed';
-        }
-
-        return $start->isToday() ? 'Today' : 'Upcoming';
+        return match ($ts->state) {
+            \App\Services\AssessmentTimeService::STATE_CANCELLED => 'Cancelled',
+            \App\Services\AssessmentTimeService::STATE_COMPLETED => 'Completed',
+            \App\Services\AssessmentTimeService::STATE_ENDED => 'Ended',
+            \App\Services\AssessmentTimeService::STATE_INVALID_SCHEDULE => 'Schedule Incomplete',
+            \App\Services\AssessmentTimeService::STATE_EARLY_SCANNING => 'Early Window Open',
+            \App\Services\AssessmentTimeService::STATE_IN_PROGRESS => 'In Progress',
+            \App\Services\AssessmentTimeService::STATE_LATE_SCANNING => 'Departure Grace',
+            default => $ts->start_time?->isSameDay($lagosNow) ? 'Today' : 'Upcoming',
+        };
     }
 
     private function safeExamPassErrorMessage(Throwable $exception): string
@@ -998,6 +1146,11 @@ class StudentDashboardController extends Controller
                 str_contains($message, 'already generated')
                 || str_contains($message, 'already been used')
                 || str_contains($message, 'cannot be generated again')
+                || str_contains($message, 'revoked')
+                || str_contains($message, 'already ended')
+                || str_contains($message, 'has been cancelled')
+                || str_contains($message, 'departure grace')
+                || str_contains($message, 'schedule details are incomplete')
             )
         ) {
             return $exception->getMessage();

@@ -206,14 +206,12 @@
         <a href="#fees"><span class="nav-icon">{!! $stNi('<rect x="1.5" y="4" width="13" height="9" rx="1.5"/><line x1="1.5" y1="7.5" x2="14.5" y2="7.5"/><line x1="4" y1="10.5" x2="6.5" y2="10.5"/>') !!}</span> School Fees</a>
 
         <div class="st-nav-group">Policies</div>
-        <a href="#live-phase"><span class="nav-icon">{!! $stNi('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.64 3.64l1.06 1.06M11.3 11.3l1.06 1.06M3.64 12.36l1.06-1.06M11.3 4.7l1.06-1.06"/>') !!}</span> Deployment Mode</a>
-        <a href="#live-rules"><span class="nav-icon">{!! $stNi('<rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="5" y1="6.5" x2="11" y2="6.5"/><line x1="5" y1="9.5" x2="8.5" y2="9.5"/>') !!}</span> Live Phase Rules</a>
+        <a href="#live-rules"><span class="nav-icon">{!! $stNi('<rect x="2" y="3" width="12" height="10" rx="1.5"/><line x1="5" y1="6.5" x2="11" y2="6.5"/><line x1="5" y1="9.5" x2="8.5" y2="9.5"/>') !!}</span> Examination Rules</a>
         <a href="#identity-policy"><span class="nav-icon">{!! $stNi('<rect x="3" y="1.5" width="10" height="13" rx="1.5"/><circle cx="8" cy="6.5" r="2"/><path d="M5 13c0-1.66 1.34-3 3-3s3 1.34 3 3"/>') !!}</span> Identity Policy</a>
         <a href="#attendance-policy"><span class="nav-icon">{!! $stNi('<rect x="2.5" y="2.5" width="11" height="12" rx="1.5"/><line x1="5.5" y1="1.5" x2="5.5" y2="3.5"/><line x1="10.5" y1="1.5" x2="10.5" y2="3.5"/><polyline points="5,9.5 7,11.5 11,7.5"/>') !!}</span> Attendance Policy</a>
 
         @if($isSuperAdmin)
             <div class="st-nav-group">Super Admin</div>
-            <a href="#demo"><span class="nav-icon">{!! $stNi('<path d="M6 1.5h4M8 1.5v4L11.5 11a4 4 0 1 1-7 0L8 5.5V1.5z"/><circle cx="6.5" cy="10" r=".7" fill="currentColor" stroke="none"/>') !!}</span> Demo Mode</a>
             <a href="#danger"><span class="nav-icon">{!! $stNi('<path d="M8 2L1.5 13.5h13L8 2z"/><line x1="8" y1="7" x2="8" y2="10"/><circle cx="8" cy="12" r=".7" fill="currentColor" stroke="none"/>') !!}</span> Danger Zone</a>
         @endif
     </nav>
@@ -235,11 +233,11 @@
             <div class="st-card-body">
                 @php
                     $healthRows = [
-                        'Database'         => [$health['database'],       'Connected',           'Unavailable — check DB credentials'],
-                        'File Storage'     => [$health['storage'],        'Writable',            'Storage path not writable'],
-                        'Settings Table'   => [$settingsStorageReady,     'Ready',               'Migration required — run php artisan migrate'],
-                        'Environment'      => [true,                      \Illuminate\Support\Str::headline($health['environment']), ''],
-                        'System Mode'      => [true,                      \Illuminate\Support\Str::headline($sysMode) . ' Mode', ''],
+                        'Database'               => [$health['database'],       'Connected',           'Unavailable — check DB credentials'],
+                        'File Storage'           => [$health['storage'],        'Writable',            'Storage path not writable'],
+                        'Settings Storage'       => [$settingsStorageReady,     'Ready',               'Migration required — run php artisan migrate'],
+                        'Institutional Timezone' => [true,                      'Africa/Lagos (WAT)',  ''],
+                        'QR Verification Security'=> [true,                     'Server-Signed & Enforced', ''],
                     ];
                 @endphp
                 @foreach($healthRows as $label => [$ok, $okText, $failText])
@@ -346,73 +344,12 @@
             </div>
         </section>
 
-        {{-- ── 3. Deployment Mode ──────────────────────────────── --}}
-        @if($canManageSettings)
-        <section class="st-card" id="live-phase">
-            <div class="st-card-head">
-                <div>
-                    <h2>Deployment Mode</h2>
-                    <p>Controls whether the system runs with live student data or in demo/test mode. Switching to Live automatically purges all demo records.</p>
-                </div>
-                <span class="st-pill {{ $sysMode === 'live' ? 'green' : 'amber' }}">{{ $sysMode === 'live' ? 'Live' : 'Demo' }}</span>
-            </div>
-            <div class="st-card-body">
-                <form method="POST" action="{{ route('admin.settings.live-phase.update') }}" id="live-phase-form">
-                    @csrf @method('PATCH')
-
-                    {{-- Carry over all bool settings so none are silently reset --}}
-                    @foreach(['require_photo_approval_before_qr','allow_payment_not_required_exams','default_exam_payment_required','enable_submission_scan','allow_csv_student_import','require_id_card_upload','photo_resubmit_allowed','attendance_tracking_enabled'] as $k)
-                        <input type="hidden" name="{{ $k }}" value="{{ ($liveSettings[$k] ?? false) ? '1' : '0' }}">
-                    @endforeach
-
-                    <div class="st-row">
-                        <div>
-                            <div class="st-row-label">System Mode</div>
-                            <div class="st-row-desc">
-                                <b>Live</b> — real students, real payments, full enforcement.<br>
-                                <b>Demo</b> — mock SIS data, test payments, for demonstrations.
-                            </div>
-                        </div>
-                        <div class="st-row-control">
-                            <select class="st-input st-select" name="system_mode" style="width:auto;min-width:100px">
-                                <option value="live" @selected($sysMode === 'live')>Live</option>
-                                <option value="demo" @selected($sysMode === 'demo')>Demo</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div style="padding:14px 20px 16px;border-top:1px solid var(--line)">
-                        @if($sysMode === 'demo')
-                            <p style="margin:0 0 12px;font-size:12px;color:var(--amber);font-weight:700">
-                                Switching to Live will immediately purge all demo records — mock SIS, test students, test payments, demo QR tokens.
-                            </p>
-                        @endif
-                        <button class="admin-action" type="submit">Save Mode</button>
-                    </div>
-                </form>
-            </div>
-        </section>
-        @else
-        <section class="st-card" id="live-phase">
-            <div class="st-card-head">
-                <div><h2>Deployment Mode</h2><p>Super Admin control only.</p></div>
-                <span class="st-pill {{ $sysMode === 'live' ? 'green' : 'amber' }}">{{ $sysMode === 'live' ? 'Live' : 'Demo' }}</span>
-            </div>
-            <div class="st-card-body">
-                <div class="st-row">
-                    <div class="st-row-label">Current mode<div class="st-row-desc">Only Super Admin can change this.</div></div>
-                    <span class="st-row-value">{{ \Illuminate\Support\Str::headline($sysMode) }}</span>
-                </div>
-            </div>
-        </section>
-        @endif
-
-        {{-- ── 4. Live Phase Rules ──────────────────────────────── --}}
+        {{-- ── 3. Examination & Verification Rules ─────────────── --}}
         <section class="st-card" id="live-rules">
             <div class="st-card-head">
                 <div>
-                    <h2>Live Phase Rules</h2>
-                    <p>Operational toggles that control what students and examiners can do. Changes take effect immediately.</p>
+                    <h2>Examination &amp; Verification Rules</h2>
+                    <p>Operational policies governing candidate clearance, roster imports, and hall verification. Changes take effect immediately.</p>
                 </div>
                 @if(!$canManageSettings)<span class="st-pill neutral">Read Only</span>@endif
             </div>
@@ -420,7 +357,6 @@
                 @if($canManageSettings)
                     <form method="POST" action="{{ route('admin.settings.live-phase.update') }}">
                         @csrf @method('PATCH')
-                        <input type="hidden" name="system_mode" value="{{ $sysMode }}">
                         {{-- Carry over settings not edited in this form --}}
                         @foreach(['require_id_card_upload','photo_resubmit_allowed','attendance_tracking_enabled'] as $k)
                             <input type="hidden" name="{{ $k }}" value="{{ ($liveSettings[$k] ?? false) ? '1' : '0' }}">
@@ -598,76 +534,95 @@
             </div>
         </section>
 
-        {{-- ── 7. Session & Year ───────────────────────────────── --}}
+        {{-- ── 7. Academic Session (Immutable Once Established) ── --}}
+        @php
+            $historicalSessions = $sessions->filter(fn ($s) => ! (bool) ($s->is_active ?? false))->values();
+        @endphp
         <section class="st-card" id="sessions">
             <div class="st-card-head">
                 <div>
-                    <h2>Exam Session &amp; Academic Year</h2>
-                    <p>The active session is stamped on all new registrations, assessments, and QR passes. Only one session may be active at a time.</p>
+                    <h2>Institutional Academic Session</h2>
+                    <p>Binds student registrations, examination arrangements, timetables, fee clearances, and QR cryptographic keys. Once established by the Super Admin, it is protected from casual changes.</p>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                    <a class="admin-action ghost" href="{{ route('admin.exam-sessions') }}" style="font-size:11px;min-height:30px;padding:0 10px">Sessions Overview</a>
+                    <a class="admin-action ghost" href="{{ route('admin.exam-sessions') }}" style="font-size:11px;min-height:30px;padding:0 10px">Session Records</a>
                     @if($activeSession)
-                        <span class="st-pill green">{{ $activeSession->semester }}</span>
+                        <span class="st-pill green">Established &amp; Protected</span>
                     @else
-                        <span class="st-pill amber">None Active</span>
+                        <span class="st-pill amber">Not Yet Established</span>
                     @endif
                 </div>
             </div>
             <div class="st-card-body" style="padding:0">
-                @forelse($sessions as $session)
-                    <div class="session-item">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                @if($activeSession)
+                    <div class="session-item" style="background:rgba(85,117,101,.04)">
+                        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
                             <div>
-                                <b style="font-size:14px">{{ $session->semester }}</b>
-                                <span style="color:var(--ink-3);font-size:13px;margin-left:6px">{{ $session->academic_year }}</span>
-                                <div style="margin-top:3px">
-                                    <span class="st-pill {{ $session->is_active ? 'green' : 'neutral' }}" style="font-size:10px">{{ $session->is_active ? 'Active' : 'Inactive' }}</span>
+                                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                                    <b style="font-size:15px">{{ $activeSession->semester }}</b>
+                                    <span style="color:var(--ink-2);font-size:14px;font-weight:700">{{ $activeSession->academic_year }}</span>
+                                    <span class="st-pill green" style="font-size:10px">Active &amp; Locked</span>
+                                </div>
+                                <div style="margin-top:6px;font-size:12px;color:var(--ink-3)">
+                                    Established{{ !empty($activeSession->established_at) ? ' on ' . \Illuminate\Support\Carbon::parse($activeSession->established_at, \App\Services\AssessmentTimeService::TIMEZONE)->format('d M Y, H:i') . ' WAT' : '' }}
+                                    &middot; Fee benchmark: <span class="mono">₦{{ number_format($activeSession->fee_amount ?? 0, 0) }}</span>
+                                    &middot; Cryptographic keys bound
                                 </div>
                             </div>
-                            @if($canManageSessions)
-                                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                                    @if($session->is_active)
-                                        <form method="POST" action="{{ route('admin.sessions.close', $session->session_id) }}">
-                                            @csrf @method('PATCH')
-                                            <button class="admin-action ghost" type="submit">Close Session</button>
-                                        </form>
-                                    @else
-                                        <form method="POST" action="{{ route('admin.sessions.activate', $session->session_id) }}">
-                                            @csrf @method('PATCH')
-                                            <button class="admin-action" type="submit">Set Active</button>
-                                        </form>
-                                    @endif
-                                </div>
-                            @endif
                         </div>
+                        <p style="margin:10px 0 0;font-size:11.5px;color:var(--ink-3);line-height:1.45">
+                            This institutional session configuration is protected and cannot be modified, replaced, or closed through routine operations.
+                        </p>
                     </div>
-                    @if($canManageSessions)
-                        <div class="session-edit">
-                            <form method="POST" action="{{ route('admin.sessions.update', $session->session_id) }}" style="display:grid;gap:12px">
-                                @csrf @method('PATCH')
-                                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-                                    <div>
-                                        <label class="admin-label" for="semester-{{ $session->session_id }}" style="display:block;margin-bottom:6px">Semester</label>
-                                        <select class="st-input st-select" id="semester-{{ $session->session_id }}" name="semester">
-                                            <option value="First Semester"  @selected($session->semester === 'First Semester')>First Semester</option>
-                                            <option value="Second Semester" @selected($session->semester === 'Second Semester')>Second Semester</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label class="admin-label" for="year-{{ $session->session_id }}" style="display:block;margin-bottom:6px">Academic Year</label>
-                                        <input class="st-input" id="year-{{ $session->session_id }}" name="academic_year"
-                                               type="text" value="{{ $session->academic_year }}"
-                                               placeholder="e.g. 2025/2026" pattern="\d{4}\/\d{4}">
+                @elseif($canManageSessions)
+                    <div class="session-edit" style="border-top:0">
+                        <p style="margin:0 0 12px;font-size:12.5px;color:var(--ink-2)">
+                            <strong>Establish Initial Academic Session:</strong> Configure the institution&rsquo;s active academic session below. Once established, it becomes locked and protected across SAVES.
+                        </p>
+                        <form method="POST" action="{{ route('admin.sessions.establish') }}" style="display:grid;gap:12px">
+                            @csrf
+                            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                                <div>
+                                    <label class="admin-label" for="establish-semester" style="display:block;margin-bottom:6px">Semester</label>
+                                    <select class="st-input st-select" id="establish-semester" name="semester" required>
+                                        <option value="First Semester">First Semester</option>
+                                        <option value="Second Semester">Second Semester</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="admin-label" for="establish-year" style="display:block;margin-bottom:6px">Academic Year</label>
+                                    <input class="st-input" id="establish-year" name="academic_year"
+                                           type="text" value="{{ date('Y') . '/' . (date('Y') + 1) }}"
+                                           placeholder="e.g. 2025/2026" pattern="\d{4}\/\d{4}" required>
+                                </div>
+                            </div>
+                            <div><button class="admin-action" type="submit">Establish &amp; Protect Academic Session</button></div>
+                        </form>
+                    </div>
+                @else
+                    <div class="admin-empty" style="margin:0;border-radius:0">No active academic session has been established. Only the Super Admin may establish the academic session.</div>
+                @endif
+
+                @if($historicalSessions->isNotEmpty())
+                    <details style="border-top:1px solid var(--line)">
+                        <summary style="padding:12px 20px;font-size:12px;font-weight:800;color:var(--ink-3);cursor:pointer;list-style:none">
+                            Previous / Historical Academic Sessions ({{ $historicalSessions->count() }}) &mdash; Read-Only Archive
+                        </summary>
+                        <div>
+                            @foreach($historicalSessions as $histSession)
+                                <div class="session-item" style="background:var(--bg)">
+                                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                                        <div>
+                                            <b style="font-size:13px">{{ $histSession->semester }}</b>
+                                            <span style="color:var(--ink-3);font-size:12.5px;margin-left:6px">{{ $histSession->academic_year }}</span>
+                                        </div>
+                                        <span class="st-pill neutral" style="font-size:10px">Historical Archive</span>
                                     </div>
                                 </div>
-                                <div><button class="admin-action" type="submit" style="font-size:12px;padding:7px 14px">Update Session</button></div>
-                            </form>
+                            @endforeach
                         </div>
-                    @endif
-                @empty
-                    <div class="admin-empty" style="margin:0;border-radius:0">No exam sessions configured. Contact the system administrator.</div>
-                @endforelse
+                    </details>
+                @endif
             </div>
         </section>
 
@@ -711,63 +666,13 @@
             </div>
         </section>
 
-        {{-- ── 9. Demo Mode (Super Admin only) ────────────────── --}}
+        {{-- ── 9. Danger Zone (Super Admin only) ───────────────── --}}
         @if($isSuperAdmin)
-        <section class="st-card" id="demo">
-            <div class="st-card-head">
-                <div>
-                    <h2>Demo Mode</h2>
-                    <p>Demo mode enables mock SIS data and test payments (TEST- prefix). In Live mode, demo records are excluded from all counts and stats.</p>
-                </div>
-                <span class="st-pill {{ \App\Support\SystemMode::isDemo() ? 'amber' : 'green' }}">{{ \App\Support\SystemMode::isDemo() ? 'Demo Active' : 'Live Active' }}</span>
-            </div>
-            <div class="st-card-body">
-                <div class="st-row">
-                    <div class="st-row-label">Mode Source<div class="st-row-desc">How the current mode was determined.</div></div>
-                    <span class="st-row-value" style="font-size:12px;text-align:right;max-width:200px">{{ \App\Support\SystemMode::demoSource() }}</span>
-                </div>
-                <div class="st-row">
-                    <div class="st-row-label">Mock Payment Behavior<div class="st-row-desc">How Remita payment calls are handled.</div></div>
-                    <span class="st-row-value">{{ $demoStatus['mock_remita'] }}</span>
-                </div>
-
-                {{-- Demo data counts --}}
-                @php $demoReport = \App\Support\SystemMode::demoDataReport(); @endphp
-                <div style="padding:12px 20px 0">
-                    <div class="admin-label" style="margin-bottom:8px">Demo Data on Disk</div>
-                    <div class="demo-grid" style="border-radius:12px;overflow:hidden;border:1px solid var(--line)">
-                        <div class="demo-stat"><span>Mock SIS Records</span><b>{{ $demoReport['mock_sis_records'] }}</b></div>
-                        <div class="demo-stat"><span>Demo Students</span><b>{{ $demoReport['demo_student_records'] }}</b></div>
-                        <div class="demo-stat"><span>Test Payments</span><b>{{ $demoReport['demo_payment_records'] }}</b></div>
-                        <div class="demo-stat"><span>Demo QR Tokens</span><b>{{ $demoReport['demo_qr_tokens'] }}</b></div>
-                        <div class="demo-stat"><span>Demo Scan Logs</span><b>{{ $demoReport['demo_verification_logs'] }}</b></div>
-                        <div class="demo-stat"><span>Passport Files</span><b>{{ $demoReport['demo_passport_files'] }}</b></div>
-                    </div>
-                </div>
-
-                @if($canManageSettings)
-                    <div style="padding:14px 20px;border-top:1px solid var(--line);margin-top:14px">
-                        <form method="POST" action="{{ route('admin.settings.demo.update') }}">
-                            @csrf @method('PATCH')
-                            <label class="toggle-wrap" style="gap:10px">
-                                <input type="checkbox" name="demo_mode_enabled" value="1" @checked($demoStatus['stored_enabled'])>
-                                <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                                <span class="toggle-label" style="font-size:13px">Enable stored demo flag</span>
-                            </label>
-                            <p style="margin:8px 0 12px;font-size:12px;color:var(--ink-3)">This legacy flag supplements the system_mode setting. The Deployment Mode selector above is the primary control.</p>
-                            <button class="admin-action" type="submit">Save Demo Mode</button>
-                        </form>
-                    </div>
-                @endif
-            </div>
-        </section>
-
-        {{-- ── 10. Danger Zone ─────────────────────────────────── --}}
         <section class="st-card" id="danger" style="border-color:rgba(138,91,91,.35)">
             <div class="st-card-head" style="background:rgba(138,91,91,.06)">
                 <div>
                     <h2 style="color:var(--red)">Danger Zone</h2>
-                    <p>Permanent, irreversible operations. Admin, examiner, and Super Admin accounts are never affected.</p>
+                    <p>Permanent, irreversible institutional reset controls. Admin, examiner, and Super Admin accounts are preserved.</p>
                 </div>
                 <span class="st-pill red">Destructive</span>
             </div>
@@ -779,19 +684,7 @@
                     </div>
                 @endif
 
-                <div class="danger-action">
-                    <h3>Clear Demo Data</h3>
-                    <p>Removes all records flagged as demo — mock SIS entries, demo student accounts, test payments (TEST- prefix), demo QR tokens, and their verification logs. Live imported records are not affected.</p>
-                    <form method="POST" action="{{ route('admin.settings.clear-demo') }}" class="danger-confirm">
-                        @csrf
-                        <input class="st-input" name="confirmation" type="text"
-                               placeholder='Type "CLEAR DEMO" to confirm'
-                               autocomplete="off" style="font-family:monospace;letter-spacing:.03em">
-                        <div><button class="admin-action ghost" type="submit">Clear Demo Data</button></div>
-                    </form>
-                </div>
-
-                <div style="padding:12px 20px 4px;border-top:1px solid var(--line)">
+                <div style="padding:12px 20px 4px">
                     <p style="margin:0 0 4px;font-size:10px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)">Granular Clear Operations</p>
                     <p style="margin:0 0 12px;font-size:12px;color:var(--ink-3)">Type <code style="font-family:monospace;background:rgba(0,0,0,.05);padding:1px 5px;border-radius:4px">DELETE</code> in each field to confirm. Each action is permanent and cannot be undone.</p>
                 </div>

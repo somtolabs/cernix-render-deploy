@@ -20,13 +20,13 @@
     $notGeneratedCount = $coursePasses->where('qr_status', 'Not Generated')->count();
     $unusedCount       = $coursePasses->where('qr_status', 'Generated / Unused')->count();
     $usedCount         = $coursePasses->where('qr_status', 'Used')->count();
+    $evalNow = $lagosNow ?? \Illuminate\Support\Carbon::now(\App\Services\AssessmentTimeService::TIMEZONE);
     $nextAssessments   = $timetableEntries
-        ->filter(fn($e) => $e->status !== 'cancelled'
-            && \Carbon\Carbon::parse($e->exam_date . ' ' . $e->start_time)->greaterThanOrEqualTo(now()->subMinutes(30)))
+        ->filter(fn($e) => $e->time_status?->isActiveOrUpcoming() ?? false)
         ->take(3);
     $visibleScans = $scanHistory->take(3);
 
-    $greetingHour = (int) now()->format('H');
+    $greetingHour = (int) $evalNow->format('H');
     $greeting = $greetingHour < 12 ? 'Good morning' : ($greetingHour < 17 ? 'Good afternoon' : 'Good evening');
     $nameParts = explode(' ', trim($student->full_name ?? ''));
     $firstName = $nameParts[0] ?? ($student->full_name ?? 'Student');
@@ -42,12 +42,12 @@
         $statusPending = true;
     } elseif ($nextAssessments->count() > 0) {
         $firstNext = $nextAssessments->first();
-        $nextDate  = \Carbon\Carbon::parse($firstNext->exam_date);
-        $datePart  = $nextDate->isToday() ? 'today' : ($nextDate->isTomorrow() ? 'tomorrow' : 'on ' . $nextDate->format('D, d M'));
-        $statusLine    = 'You have ' . $nextAssessments->count() . ' upcoming ' . ($nextAssessments->count() === 1 ? 'assessment' : 'assessments') . ' — next ' . $datePart . '.';
+        $nextTiming = $firstNext->time_status?->relative_label
+            ?? ('scheduled on ' . \Illuminate\Support\Carbon::parse($firstNext->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('D, d M'));
+        $statusLine    = 'You have ' . $nextAssessments->count() . ' active or upcoming ' . ($nextAssessments->count() === 1 ? 'assessment' : 'assessments') . ' — ' . lcfirst($nextTiming) . '.';
         $statusPending = false;
     } else {
-        $statusLine    = 'No upcoming assessments scheduled. Check your timetable for updates.';
+        $statusLine    = 'No active or upcoming assessments scheduled right now. Check your timetable for details.';
         $statusPending = false;
     }
 
@@ -316,7 +316,7 @@
 @php $soonAssessment = $nextAssessments->first(); @endphp
 @if($soonAssessment)
     @php
-        $isToday           = \Carbon\Carbon::parse($soonAssessment->exam_date)->isToday();
+        $isToday           = \Illuminate\Support\Carbon::parse($soonAssessment->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->isSameDay($evalNow);
         $canonicalSoonType = \App\Services\AssessmentTimeService::normalizeType($soonAssessment->assessment_type ?? null);
         $typeLabel         = match($canonicalSoonType) { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
         $typeChip          = match($canonicalSoonType) { 'test' => 'amber', 'makeup' => 'red', default => 'navy' };
@@ -399,8 +399,7 @@
 {{-- ── 6. Upcoming Assessments Grouped ─────────────────────────────────── --}}
 @php
     $upcomingAll = $timetableEntries
-        ->filter(fn($e) => $e->status !== 'cancelled'
-            && \Carbon\Carbon::parse($e->exam_date . ' ' . $e->start_time)->greaterThanOrEqualTo(now()->subMinutes(30)));
+        ->filter(fn($e) => $e->time_status?->isActiveOrUpcoming() ?? false);
     $upcomingExams   = $upcomingAll->filter(fn($e) => \App\Services\AssessmentTimeService::isExam($e->assessment_type ?? null))->values();
     $upcomingTests   = $upcomingAll->filter(fn($e) => \App\Services\AssessmentTimeService::isTest($e->assessment_type ?? null))->values();
     $upcomingMakeups = $upcomingAll->filter(fn($e) => \App\Services\AssessmentTimeService::isMakeup($e->assessment_type ?? null))->values();
@@ -422,17 +421,20 @@
         </div>
         @foreach($group['entries']->take(4) as $entry)
             @php
-                $isToday2  = \Carbon\Carbon::parse($entry->exam_date)->isToday();
+                $tsEntry   = $entry->time_status ?? null;
+                $isToday2  = ($tsEntry?->isOperational() ?? false)
+                    || ($tsEntry?->start_time && $tsEntry->start_time->isSameDay($evalNow));
                 $entryQr   = $coursePasses->firstWhere('id', $entry->id ?? null);
+                $timePill  = $tsEntry?->relative_label;
             @endphp
             <div class="stu-row is-interactive">
-                <span class="stu-dot {{ $isToday2 ? 'amber' : 'navy' }}" aria-hidden="true"></span>
+                <span class="stu-dot {{ $tsEntry?->isOperational() ? 'emerald' : ($isToday2 ? 'amber' : 'navy') }}" aria-hidden="true"></span>
                 <div class="stu-row-body">
                     <b><a href="{{ route('student.assessments.show', ['timetable' => $entry->id]) }}" style="color:inherit;text-decoration:none">{{ $entry->course_code }} — {{ $entry->course_title ?: 'Untitled course' }}</a></b>
-                    <span>{{ \Carbon\Carbon::parse($entry->exam_date)->format('D, d M Y') }} &middot; {{ substr($entry->start_time, 0, 5) }}{{ $entry->end_time ? ' – ' . substr($entry->end_time, 0, 5) : '' }}@if(!empty($entryQr?->duration_label)) &middot; {{ $entryQr->duration_label }}@endif @if($entry->venue) &middot; {{ $entry->venue }} @endif</span>
+                    <span>{{ \Illuminate\Support\Carbon::parse($entry->exam_date, \App\Services\AssessmentTimeService::TIMEZONE)->format('D, d M Y') }} &middot; {{ substr($entry->start_time, 0, 5) }}{{ $entry->end_time ? ' – ' . substr($entry->end_time, 0, 5) : '' }}@if(!empty($entryQr?->duration_label)) &middot; {{ $entryQr->duration_label }}@endif @if($entry->venue) &middot; {{ $entry->venue }} @endif @if($timePill) &middot; <strong style="color:{{ $tsEntry?->isOperational() ? 'var(--emerald)' : 'var(--navy)' }}">{{ $timePill }}</strong>@endif</span>
                 </div>
                 <div class="stu-row-meta">
-                    @if($isToday2)<span class="chip amber stu-chip-sm">Today</span>@endif
+                    @if($tsEntry?->isInProgress())<span class="chip emerald stu-chip-sm">In Progress</span>@elseif($tsEntry?->isEarlyScanning())<span class="chip navy stu-chip-sm">Early Window</span>@elseif($tsEntry?->isLateScanning())<span class="chip amber stu-chip-sm">Departure Grace</span>@elseif($isToday2)<span class="chip amber stu-chip-sm">Today</span>@endif
                     <a class="btn btn-ghost stu-btn-xs" href="{{ route('student.assessments.show', ['timetable' => $entry->id]) }}">Details</a>
                     @if(!empty($entry->register_incomplete))
                         <span class="chip amber stu-chip-sm">Awaiting Register</span>
@@ -542,7 +544,7 @@
                     $decision === 'DUPLICATE' => 'amber',
                     default                   => 'red',
                 };
-                $whenLabel = !empty($scan->timestamp) ? \Illuminate\Support\Carbon::parse($scan->timestamp)->timezone(config('app.timezone'))->format('d M Y, H:i:s') : '—';
+                $whenLabel = !empty($scan->timestamp) ? \Illuminate\Support\Carbon::parse($scan->timestamp)->timezone(\App\Services\AssessmentTimeService::TIMEZONE)->format('d M Y, H:i:s') : '—';
             @endphp
             <div class="stu-row is-interactive stu-scan-row">
                 <span class="stu-dot {{ $scanDot }}" aria-hidden="true"></span>

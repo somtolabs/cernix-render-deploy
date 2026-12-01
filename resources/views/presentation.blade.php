@@ -1,6 +1,6 @@
 @extends('layouts.portal')
 
-@section('title', 'How It Works — CERNIX')
+@section('title', 'How It Works — SAVES')
 
 @section('content')
 <style>
@@ -409,7 +409,7 @@
         <a href="/" class="back" aria-label="Back to home">
             <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
         </a>
-        <h1>How CERNIX Works</h1>
+        <h1>How SAVES Works</h1>
     </div>
 
     <!-- Content -->
@@ -417,7 +417,7 @@
         <!-- Intro -->
         <div class="chapter">
             <h2>A cryptographic key to the exam hall.</h2>
-            <p>CERNIX is a secure examination access system that replaces paper rosters with server-verifiable QR exam passes. This guide explains how it works, why it matters, and how the roles fit together.</p>
+            <p>SAVES is a secure examination verification system that replaces paper rosters with server-verifiable course QR Access IDs. This guide explains how it works, why it matters, and how the roles fit together.</p>
         </div>
 
         <!-- Problem -->
@@ -469,7 +469,7 @@ server verified</div>
             <div class="chapter-num">The Flow</div>
             <h2>From registration to verified entry.</h2>
             <ol>
-                <li><strong>Register:</strong> Student selects faculty, department, level, and student number. CERNIX generates the matric number and checks payment state.</li>
+                <li><strong>Register:</strong> Student verifies matriculation number against the official registry, submits photo verification, and checks payment state.</li>
                 <li><strong>Receive QR:</strong> A protected QR exam pass is generated for the verified student and session.</li>
                 <li><strong>Scan at the door:</strong> Examiner starts the scanner. The server verifies the pass and returns a decision.</li>
                 <li><strong>Admit:</strong> Green for admitted, red for rejected, amber for already used. Decision is logged.</li>
@@ -478,7 +478,7 @@ server verified</div>
 
         <!-- User Roles -->
         <div class="chapter">
-            <div class="chapter-num">Who Uses CERNIX</div>
+            <div class="chapter-num">Who Uses SAVES</div>
             <h2>Three roles. One system.</h2>
             <div class="roles">
                 <div class="role-card">
@@ -557,7 +557,7 @@ server verified</div>
 
         <!-- CTA -->
         <div class="cta-section">
-            <h2>Start using CERNIX</h2>
+            <h2>Start using SAVES</h2>
             <p>Register as a student, scan as an examiner, or view the admin dashboard to see the system in action.</p>
             <div class="cta-buttons">
                 <a href="/student/register" class="btn btn-primary">Register →</a>
@@ -566,6 +566,6 @@ server verified</div>
         </div>
     </div>
 
-    <div class="footer-meta">CERNIX v1.0 · Secure exam access and verification</div>
+    <div class="footer-meta">SAVES v2.0 · Secure examination access and verification</div>
 </div>
 @endsection

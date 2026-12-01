@@ -23,21 +23,24 @@ class RegistrationService
         $matricService = app(MatriculationNumberService::class);
         $matricNo = $matricService->normalize($data['matric_no'] ?? '');
 
-        if (! Schema::hasTable('official_students')) {
-            throw new RuntimeException('Student registry is not ready. Please contact the admin or exam officer.');
-        }
-
-        $officialStudent = $matricService->resolveRegistryStudent($matricNo);
-
+        $officialStudent = $data['official_student'] ?? null;
         if (! $officialStudent) {
-            throw new RuntimeException('your matric number was not found in the official student list. please contact the admin or exam officer.');
+            if (! Schema::hasTable('official_students')) {
+                throw new RuntimeException('Student registry is not ready. Please contact the admin or exam officer.');
+            }
+
+            $officialStudent = $matricService->resolveRegistryStudent($matricNo);
+
+            if (! $officialStudent) {
+                throw new RuntimeException('your matric number was not found in the official student list. please contact the admin or exam officer.');
+            }
+
+            if (strtolower((string) $officialStudent->status) !== 'active') {
+                throw new RuntimeException('This matric number is not active on the official student list. Please contact the admin or exam officer.');
+            }
         }
 
-        if (strtolower((string) $officialStudent->status) !== 'active') {
-            throw new RuntimeException('This matric number is not active on the official student list. Please contact the admin or exam officer.');
-        }
-
-        $session = DB::table('exam_sessions')
+        $session = $data['session'] ?? DB::table('exam_sessions')
             ->where('session_id', $data['session_id'])
             ->where('is_active', true)
             ->first();
@@ -66,23 +69,28 @@ class RegistrationService
 
         $dept = $this->departmentForOfficialStudent($officialStudent);
         $photoPath = trim((string) ($data['photo_path'] ?? ''));
+        $profilePhotoPath = array_key_exists('profile_photo_path', $data)
+            ? trim((string) ($data['profile_photo_path'] ?? ''))
+            : null;
 
         $studentData = [
-            'matric_no'       => $matricNo,
-            'full_name'       => $officialStudent->full_name,
-            'department_id'   => $dept->dept_id,
-            'level'           => $officialStudent->level,
-            'department_code' => $dept->department_code ?? null,
-            'faculty_code'    => $dept->faculty_code ?? null,
-            'session_id'      => $data['session_id'],
-            'photo_path'      => $photoPath,
-            'photo_status'    => $photoPath === '' ? 'pending_photo_upload' : 'pending_admin_approval',
-            'photo_rejection_reason' => null,
-            'id_card_path'    => $data['id_card_path'] ?? null,
-            'password'        => $data['password'] ?? null,
-            'account_status'  => $data['account_status'] ?? 'pending',
-            'created_at'      => now(),
-            'updated_at'      => now(),
+            'matric_no'               => $matricNo,
+            'full_name'               => $officialStudent->full_name,
+            'department_id'           => $dept->dept_id,
+            'level'                   => $officialStudent->level,
+            'department_code'         => $dept->department_code ?? null,
+            'faculty_code'            => $dept->faculty_code ?? null,
+            'session_id'              => $data['session_id'],
+            'photo_path'              => $photoPath,
+            'photo_status'            => $data['photo_status'] ?? ($photoPath === '' ? 'pending_photo_upload' : 'pending_admin_approval'),
+            'photo_rejection_reason'  => null,
+            'id_card_path'            => $data['id_card_path'] ?? null,
+            'profile_photo_path'      => $profilePhotoPath !== '' ? $profilePhotoPath : null,
+            'profile_photo_locked_at' => $data['profile_photo_locked_at'] ?? null,
+            'password'                => $data['password'] ?? null,
+            'account_status'          => $data['account_status'] ?? 'pending',
+            'created_at'              => now(),
+            'updated_at'              => now(),
         ];
 
         DB::table('students')->insert($this->studentColumnData($studentData));

@@ -176,7 +176,7 @@
         .log-row .right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
         .log-row .right .t { font-size: 11px; color: var(--ink-3); font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
 
-        /* CERNIX shared product UI */
+        /* SAVES shared product UI */
         .cx-page-head { margin: 0 0 20px; }
         .cx-eyebrow {
             color: var(--ink-4); font-size: 11px; font-weight: 800;

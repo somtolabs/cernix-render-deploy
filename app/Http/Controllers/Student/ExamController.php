@@ -45,10 +45,18 @@ class ExamController extends Controller
             });
         }
         $hasVerifiedPayment = $matricNo !== '' && $paymentQuery->exists();
+        $timetableRow = DB::table('timetables')->where('id', (int) $request->input('timetable_id', 0))->first();
+        $parentExam = ($timetableRow && ! empty($timetableRow->examination_id) && Schema::hasTable('examinations'))
+            ? DB::table('examinations')->where('id', (int) $timetableRow->examination_id)->first()
+            : null;
+        $hasSharedExamRrr = $parentExam && ! empty($parentExam->shared_rrr_reference);
+        $requiresPayment = $timetableRow
+            ? \App\Services\AssessmentTimeService::requiresPayment($timetableRow, $parentExam)
+            : true;
 
         $data = $request->validate([
             'matric_no'  => 'required|string|max:50',
-            'rrr_number' => [$hasVerifiedPayment ? 'nullable' : 'required', 'string', 'max:50'],
+            'rrr_number' => [($hasVerifiedPayment || $hasSharedExamRrr || ! $requiresPayment) ? 'nullable' : 'required', 'string', 'max:50'],
             'timetable_id' => 'required|integer',
         ]);
 

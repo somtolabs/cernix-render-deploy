@@ -315,8 +315,9 @@
             <select class="att-select" id="att_timetable" name="timetable_id" onchange="this.form.submit()">
                 <option value="">All assessments in session</option>
                 @foreach($timetables as $tt)
+                    @php $ttStateTag = ($tt->time_status ?? null)?->hasElapsed() ? 'Ended' : (($tt->time_status ?? null)?->isOperational() ? 'Active' : 'Upcoming'); @endphp
                     <option value="{{ $tt->id }}" @selected($selectedTimetableId == $tt->id)>
-                        {{ $tt->course_code }} &mdash; {{ Str::limit($tt->course_title, 28) }} ({{ ucfirst($tt->assessment_type ?? 'exam') }})
+                        {{ $tt->course_code }} &mdash; {{ Str::limit($tt->course_title, 28) }} ({{ ucfirst($tt->assessment_type ?? 'exam') }} · {{ $ttStateTag }})
                     </option>
                 @endforeach
             </select>
@@ -389,10 +390,14 @@
             {{ $selectedTimetable ? $selectedTimetable->course_code . ' confirmed roster' : count($departmentDirectory) . ' department(s) active' }}
         </span>
     </div>
+    @php $selHasElapsed = $selectedTimetable?->time_status?->hasElapsed() ?? false; @endphp
     <div class="att-kpi-cell">
-        <span class="att-kpi-lbl">Present &amp; Writing</span>
+        <span class="att-kpi-lbl">{{ $selHasElapsed ? 'Was Present (Historical)' : 'Present & Writing' }}</span>
         <span class="att-kpi-val emerald">{{ number_format($summary['total_present']) }}</span>
-        <span class="att-kpi-sub">{{ number_format($summary['checked_in']) }} in hall &middot; {{ number_format($summary['yet_to_appear']) }} yet to appear</span>
+        <span class="att-kpi-sub">
+            {{ number_format($summary['checked_in']) }} {{ $selHasElapsed ? 'was writing (no exit)' : 'in hall' }}
+            &middot; {{ number_format($summary['yet_to_appear']) }} {{ $selHasElapsed ? 'not checked in' : 'yet to appear' }}
+        </span>
     </div>
     <div class="att-kpi-cell">
         <span class="att-kpi-lbl">Submission Progress</span>
@@ -691,13 +696,16 @@
                             </td>
                             <td data-label="Dept / Level">
                                 <strong>{{ $row['department'] }}</strong>
-                                <span class="att-kpi-sub">{{ $row['level'] }} Level &middot; Register: {{ ucfirst($row['register_status']) }}</span>
+                                <span class="att-kpi-sub">
+                                    {{ $row['level'] }} Level &middot; Register: {{ ucfirst($row['register_status']) }}
+                                    @if(!empty($row['tier_label'])) &middot; <strong>{{ $row['tier_label'] }}</strong> @endif
+                                </span>
                             </td>
                             <td data-label="Eligible" class="mono"><strong>{{ number_format($row['eligible']) }}</strong></td>
                             <td data-label="Attendance">
-                                <strong class="mono">{{ $row['present'] }}</strong> present &middot; <strong class="mono" style="color:var(--emerald)">{{ $row['submitted'] }}</strong> sub
+                                <strong class="mono">{{ $row['present'] }}</strong> {{ !empty($row['has_elapsed']) ? 'was present' : 'present' }} &middot; <strong class="mono" style="color:var(--emerald)">{{ $row['submitted'] }}</strong> sub
                                 @if($row['yet_to_appear'] > 0)
-                                    <span class="att-kpi-sub">{{ $row['yet_to_appear'] }} absent</span>
+                                    <span class="att-kpi-sub">{{ $row['yet_to_appear'] }} {{ !empty($row['has_elapsed']) ? 'not checked in' : 'absent' }}</span>
                                 @endif
                             </td>
                             <td data-label="Scans">

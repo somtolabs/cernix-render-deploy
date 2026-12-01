@@ -42,9 +42,9 @@
 </div>
 
 @if($liveSessions->isEmpty())
-    <div class="admin-empty" style="text-align:center;padding:40px 20px">
+    <div class="admin-empty" style="text-align:center;padding:34px 20px">
         <div style="font-size:14px;font-weight:700;color:var(--ink-2);margin-bottom:6px">No live assessment sessions active right now</div>
-        <div style="font-size:13px;color:var(--ink-3)">Active examiner scanning sessions will appear here as soon as an invigilator starts scanning.</div>
+        <div style="font-size:13px;color:var(--ink-3)">Examiner scanning sessions within an active early check-in, examination, or departure grace window appear here automatically.</div>
     </div>
 @else
     <div style="display:grid;gap:8px">
@@ -53,13 +53,17 @@
                 $rawType = strtolower($sess->assessment_type ?? 'exam');
                 $typeLabel = match($rawType) { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
                 $typeCss   = match($rawType) { 'test' => 'test', 'makeup' => 'makeup', default => 'exam' };
+                $sts       = $sess->time_status ?? null;
             @endphp
             <div class="ls-row">
                 <div class="ls-row-icon">LIVE</div>
                 <div class="ls-row-info">
-                    <div class="ls-row-name">
-                        <span style="margin-right:8px">{{ $sess->course_code }}</span>
+                    <div class="ls-row-name" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>{{ $sess->course_code }}</span>
                         <span class="ls-type {{ $typeCss }}">{{ $typeLabel }}</span>
+                        @if($sts)
+                            <span class="admin-status green" style="font-size:10px">{{ $sts->relative_label ?: $sts->badge_label }}</span>
+                        @endif
                     </div>
                     <div class="ls-row-meta">
                         @if(!empty($sess->course_title)){{ $sess->course_title }} &middot; @endif
@@ -78,12 +82,60 @@
                         </div>
                         <div>
                             <span class="ls-stat-label">Started</span>
-                            <span class="ls-stat-val">{{ \Carbon\Carbon::parse($sess->started_at)->format('H:i') }}</span>
+                            <span class="ls-stat-val">{{ \Carbon\Carbon::parse($sess->started_at)->timezone(\App\Services\AssessmentTimeService::TIMEZONE)->format('H:i') }} WAT</span>
                         </div>
                     </div>
                 </div>
             </div>
         @endforeach
     </div>
+@endif
+
+@if(($expiredOpenSessions ?? collect())->isNotEmpty())
+<details style="margin-top:20px;background:#fff;border:1px solid rgba(138,117,85,.35);border-radius:12px;overflow:hidden" open>
+    <summary style="padding:13px 16px;background:rgba(138,117,85,.08);font-size:13px;font-weight:800;color:var(--amber);cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span>Elapsed / Expired Hall Sessions Still Unclosed ({{ $expiredOpenSessions->count() }})</span>
+        <span style="font-size:11px;font-weight:600;color:var(--ink-3)">Scheduled window ended — excluded from live list</span>
+    </summary>
+    <div style="padding:14px 16px;display:grid;gap:8px">
+        @foreach($expiredOpenSessions as $sess)
+            @php
+                $rawType = strtolower($sess->assessment_type ?? 'exam');
+                $typeLabel = match($rawType) { 'test' => 'Test', 'makeup' => 'Make-up', default => 'Exam' };
+                $typeCss   = match($rawType) { 'test' => 'test', 'makeup' => 'makeup', default => 'exam' };
+                $sts       = $sess->time_status ?? null;
+            @endphp
+            <div class="ls-row" style="border-color:rgba(138,117,85,.3);background:var(--bg)">
+                <div class="ls-row-icon" style="background:rgba(138,117,85,.12);color:var(--amber)">ENDED</div>
+                <div class="ls-row-info">
+                    <div class="ls-row-name" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>{{ $sess->course_code }}</span>
+                        <span class="ls-type {{ $typeCss }}">{{ $typeLabel }}</span>
+                        <span class="admin-status amber" style="font-size:10px">Window Closed — Needs Session End</span>
+                        @if($sts?->relative_label)
+                            <span style="font-size:11px;color:var(--ink-3);font-weight:600">{{ $sts->relative_label }}</span>
+                        @endif
+                    </div>
+                    <div class="ls-row-meta">
+                        @if(!empty($sess->course_title)){{ $sess->course_title }} &middot; @endif
+                        {{ $sess->venue ?? 'Venue not recorded' }}
+                        @if(!empty($sess->dept_name))&middot; {{ $sess->dept_name }}@endif
+                        &middot; {{ $sess->examiner_name }}
+                    </div>
+                    <div class="ls-stats">
+                        <div>
+                            <span class="ls-stat-label">Was Present</span>
+                            <span class="ls-stat-val">{{ $sess->checked_in_count ?? 0 }}</span>
+                        </div>
+                        <div>
+                            <span class="ls-stat-label">Schedule</span>
+                            <span class="ls-stat-val">{{ substr((string) $sess->start_time, 0, 5) }}&ndash;{{ $sess->end_time ? substr((string) $sess->end_time, 0, 5) : 'TBA' }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+    </div>
+</details>
 @endif
 @endsection

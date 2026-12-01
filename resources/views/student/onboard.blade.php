@@ -126,7 +126,7 @@
             <div class="sr-stepper" role="tablist" aria-label="Registration steps">
                 <div class="sr-step active" id="step-tab-1">1 &middot; Identity</div>
                 <div class="sr-step" id="step-tab-2">2 &middot; Verification</div>
-                <div class="sr-step" id="step-tab-3">3 &middot; Profile Photo</div>
+                <div class="sr-step" id="step-tab-3">3 &middot; Photo</div>
             </div>
 
             <div id="sr-global-error" class="sr-error" role="alert"></div>
@@ -250,16 +250,27 @@
 
                     {{-- File input styled like Step 1 (ID card upload panel) --}}
                     <input id="profile_photo_file" type="file" class="input" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" style="padding:10px 14px;min-height:48px;">
-                    <div class="sr-hint">Accepted: JPG, PNG, WebP, HEIC. Max 4 MB. This photo is permanent once you complete registration.</div>
+                    <div class="sr-hint">Accepted: JPG, PNG, WebP, HEIC. Large photos are resized automatically before upload for fast submission.</div>
 
-                    {{-- Circular preview (reuses .cernix-passport-photo from student-photo component) --}}
+                    {{-- Circular preview --}}
                     <div id="profile-preview-wrap" style="display:none;margin-top:14px;text-align:center">
-                        <span class="cernix-passport-photo cernix-passport-photo--profile" style="width:160px;height:160px;font-size:0">
+                        <span class="saves-passport-photo cernix-passport-photo cernix-passport-photo--profile" style="width:160px;height:160px;font-size:0">
                             <img id="profile-preview-img" src="" alt="Profile photo preview">
                         </span>
+                        <div id="profile-size-note" style="margin-top:8px;font-size:12px;font-weight:700;color:var(--emerald)"></div>
                         <div style="margin-top:10px">
                             <button type="button" class="sr-ghost-btn" id="profile-change-btn" style="padding:0 18px;min-height:38px;font-size:13px">Change Photo</button>
                         </div>
+                    </div>
+                </div>
+
+                <div id="sr-upload-progress" style="display:none;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fff">
+                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:var(--navy);margin-bottom:6px">
+                        <span id="sr-progress-label">Creating your account…</span>
+                        <span id="sr-progress-pct" class="mono">0%</span>
+                    </div>
+                    <div style="height:6px;background:var(--line);border-radius:999px;overflow:hidden">
+                        <div id="sr-progress-bar" style="height:100%;width:0%;background:var(--navy);transition:width .18s ease"></div>
                     </div>
                 </div>
 
@@ -551,100 +562,257 @@
         }
     });
 
+    // ── Client-side image resize/compression helper ───────────
+    function formatKb(bytes) {
+        return bytes < 1024 * 1024 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    async function optimiseImageFile(file, maxEdge, quality) {
+        if (!file) return file;
+        const mime = (file.type || '').toLowerCase();
+        const name = (file.name || '').toLowerCase();
+        // Skip HEIC/HEIF (server detects container directly) and tiny already-optimised files
+        if (mime.includes('heic') || mime.includes('heif') || name.endsWith('.heic') || name.endsWith('.heif')) {
+            return file;
+        }
+        if (file.size <= 160 * 1024) {
+            return file;
+        }
+        try {
+            let bmp = null;
+            if (typeof createImageBitmap === 'function') {
+                bmp = await createImageBitmap(file);
+            } else {
+                bmp = await new Promise((resolve, reject) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = reject;
+                    img.src = URL.createObjectURL(file);
+                });
+            }
+            const srcW = bmp.width || bmp.naturalWidth;
+            const srcH = bmp.height || bmp.naturalHeight;
+            if (!srcW || !srcH) return file;
+
+            const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+            const dstW = Math.max(1, Math.round(srcW * scale));
+            const dstH = Math.max(1, Math.round(srcH * scale));
+
+            const cvs = document.createElement('canvas');
+            cvs.width = dstW;
+            cvs.height = dstH;
+            const ctx = cvs.getContext('2d');
+            ctx.drawImage(bmp, 0, 0, dstW, dstH);
+            if (typeof bmp.close === 'function') bmp.close();
+
+            const blob = await new Promise((resolve) => cvs.toBlob(resolve, 'image/jpeg', quality));
+            if (!blob || blob.size >= file.size) {
+                return file;
+            }
+            const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '');
+            return new File([blob], baseName + '.jpg', { type: 'image/jpeg' });
+        } catch {
+            return file;
+        }
+    }
+
+    // Also optimise ID card uploads when picked from filesystem
+    const idCardUploadInput = document.getElementById('id_card_file');
+    let optimisedIdCardFile = null;
+    if (idCardUploadInput) {
+        idCardUploadInput.addEventListener('change', async function () {
+            const raw = this.files && this.files[0];
+            optimisedIdCardFile = raw ? await optimiseImageFile(raw, 1280, 0.84) : null;
+        });
+    }
+
     // ── Profile photo file upload (Step 3) ─────────────────────
     const profileInput       = document.getElementById('profile_photo_file');
     const profilePreviewWrap = document.getElementById('profile-preview-wrap');
     const profilePreviewImg  = document.getElementById('profile-preview-img');
+    const profileSizeNote    = document.getElementById('profile-size-note');
     const profileChangeBtn   = document.getElementById('profile-change-btn');
     const finalSubmitBtn     = document.getElementById('submit-btn');
+    const progressWrap       = document.getElementById('sr-upload-progress');
+    const progressLabel      = document.getElementById('sr-progress-label');
+    const progressPct        = document.getElementById('sr-progress-pct');
+    const progressBar        = document.getElementById('sr-progress-bar');
 
-    function setProfileFile(file) {
+    let accountCreatedState  = false;
+    let photoUploadEndpoint  = '{{ route('student.profile.photo.store') }}';
+    let finalRedirectUrl     = '{{ route('student.dashboard') }}';
+
+    function setProgress(show, label, pct) {
+        if (!progressWrap) return;
+        progressWrap.style.display = show ? '' : 'none';
+        if (label !== undefined && progressLabel) progressLabel.textContent = label;
+        if (pct !== undefined) {
+            const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+            if (progressPct) progressPct.textContent = clamped + '%';
+            if (progressBar) progressBar.style.width = clamped + '%';
+        }
+    }
+
+    function setProfileFile(file, originalBytes) {
         clearError(document.getElementById('step3-error'));
         profileFile = file || null;
         if (profileFile) {
             profilePreviewImg.src = URL.createObjectURL(profileFile);
             profilePreviewWrap.style.display = '';
             profileInput.style.display = 'none';
+            if (profileSizeNote) {
+                profileSizeNote.textContent = originalBytes && originalBytes > profileFile.size
+                    ? 'Optimised for fast upload: ' + formatKb(profileFile.size) + ' (down from ' + formatKb(originalBytes) + ')'
+                    : 'Ready to upload (' + formatKb(profileFile.size) + ')';
+            }
         } else {
             profilePreviewImg.removeAttribute('src');
             profilePreviewWrap.style.display = 'none';
             profileInput.style.display = '';
             profileInput.value = '';
+            if (profileSizeNote) profileSizeNote.textContent = '';
         }
     }
 
-    profileInput.addEventListener('change', function () {
+    profileInput.addEventListener('change', async function () {
         const file = this.files && this.files[0];
         if (!file) { setProfileFile(null); return; }
-        if (file.size > 4 * 1024 * 1024) {
-            showError(document.getElementById('step3-error'), 'File is too large. Maximum size is 4 MB.');
+        if (file.size > 10 * 1024 * 1024) {
+            showError(document.getElementById('step3-error'), 'File is too large. Maximum accepted source photo is 10 MB.');
             setProfileFile(null);
             return;
         }
-        setProfileFile(file);
+        if (profileSizeNote) profileSizeNote.textContent = 'Preparing photo…';
+        const optimised = await optimiseImageFile(file, 800, 0.84);
+        if (optimised.size > 4 * 1024 * 1024) {
+            showError(document.getElementById('step3-error'), 'Photo remains above 4 MB after optimisation. Choose a clearer passport photo under 4 MB.');
+            setProfileFile(null);
+            return;
+        }
+        setProfileFile(optimised, file.size);
     });
 
     profileChangeBtn.addEventListener('click', function () {
         setProfileFile(null);
     });
 
-    // ── Final submit ───────────────────────────────────────────
+    function postFormWithProgress(url, formData, onProgress) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', url, true);
+            xhr.setRequestHeader('Accept', 'application/json');
+            xhr.setRequestHeader('X-CSRF-TOKEN', CSRF);
+            if (xhr.upload && typeof onProgress === 'function') {
+                xhr.upload.onprogress = function (ev) {
+                    if (ev.lengthComputable && ev.total > 0) {
+                        onProgress((ev.loaded / ev.total) * 100);
+                    }
+                };
+            }
+            xhr.onload = function () {
+                let parsed = null;
+                try { parsed = JSON.parse(xhr.responseText || '{}'); } catch { parsed = { success: false, message: 'Unexpected server response.' }; }
+                resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: parsed });
+            };
+            xhr.onerror = function () { reject(new Error('network')); };
+            xhr.send(formData);
+        });
+    }
+
+    // ── Two-stage fast submit with independent photo retry ────
     document.getElementById('submit-btn').addEventListener('click', async function () {
         const errEl = document.getElementById('step3-error');
         clearError(errEl);
 
-        // Resolve ID card from either camera or upload (validated at step 2 → step 3 transition,
-        // but re-check here as a safety net).
-        let idPayload = null;
-        let idFilename = 'id_card.jpg';
-
-        if (idCaptureMode === 'camera') {
-            if (!idCardBlob) { showError(errEl, 'ID card is missing. Go back to Step 2.'); return; }
-            idPayload = idCardBlob;
-        } else {
-            const uploadInput = document.getElementById('id_card_file');
-            if (!uploadInput.files[0]) { showError(errEl, 'ID card is missing. Go back to Step 2.'); return; }
-            idPayload  = uploadInput.files[0];
-            idFilename = uploadInput.files[0].name;
-        }
-
-        if (!selfieBlob) { showError(errEl, 'Verification selfie is missing. Go back to Step 2.'); return; }
         if (!profileFile) { showError(errEl, 'Please upload your profile photo before submitting.'); return; }
 
         const submitBtn = this;
-        submitBtn.disabled    = true;
-        submitBtn.textContent = 'Creating your account…';
-
-        const fd = new FormData();
-        fd.append('_token',               CSRF);
-        fd.append('matric_no',            MATRIC);
-        fd.append('password',             document.getElementById('password').value);
-        fd.append('password_confirmation', document.getElementById('password_confirmation').value);
-        fd.append('id_card',       idPayload, idFilename);
-        fd.append('selfie',        selfieBlob, 'selfie.jpg');
-        fd.append('profile_photo', profileFile, profileFile.name);
+        submitBtn.disabled = true;
 
         try {
-            const res  = await fetch('{{ route('student.onboard.store') }}', {
-                method:  'POST',
-                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
-                body:    fd,
-            });
-            const data = await res.json().catch(() => ({ success: false, message: 'Unexpected server response.' }));
+            if (!accountCreatedState) {
+                let idPayload = null;
+                let idFilename = 'id_card.jpg';
 
-            if (res.ok && data.success && data.redirect_url) {
+                if (idCaptureMode === 'camera') {
+                    if (!idCardBlob) { showError(errEl, 'ID card is missing. Go back to Step 2.'); submitBtn.disabled = false; return; }
+                    idPayload = idCardBlob;
+                } else {
+                    const uploadInput = document.getElementById('id_card_file');
+                    const picked = optimisedIdCardFile || (uploadInput && uploadInput.files[0]);
+                    if (!picked) { showError(errEl, 'ID card is missing. Go back to Step 2.'); submitBtn.disabled = false; return; }
+                    idPayload  = picked;
+                    idFilename = picked.name || 'id_card.jpg';
+                }
+
+                if (!selfieBlob) { showError(errEl, 'Verification selfie is missing. Go back to Step 2.'); submitBtn.disabled = false; return; }
+
+                submitBtn.textContent = 'Creating account…';
+                setProgress(true, 'Verifying details & creating your account…', 15);
+
+                const accountFd = new FormData();
+                accountFd.append('_token', CSRF);
+                accountFd.append('matric_no', MATRIC);
+                accountFd.append('password', document.getElementById('password').value);
+                accountFd.append('password_confirmation', document.getElementById('password_confirmation').value);
+                accountFd.append('defer_profile_photo', '1');
+                accountFd.append('id_card', idPayload, idFilename);
+                accountFd.append('selfie', selfieBlob, 'selfie.jpg');
+
+                const accRes = await postFormWithProgress('{{ route('student.onboard.store') }}', accountFd, function (p) {
+                    setProgress(true, 'Submitting identity verification…', Math.min(50, 10 + p * 0.4));
+                });
+
+                if (!accRes.ok || !accRes.data.success) {
+                    setProgress(false);
+                    showError(errEl, (accRes.data && accRes.data.message) || 'Registration failed. Please try again.');
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Create Account';
+                    return;
+                }
+
+                accountCreatedState = true;
+                if (accRes.data.photo_upload_url) photoUploadEndpoint = accRes.data.photo_upload_url;
+                if (accRes.data.redirect_url) finalRedirectUrl = accRes.data.redirect_url;
+                // Disable going back after account is safely persisted
+                const backBtn3 = document.getElementById('step3-back-btn');
+                if (backBtn3) backBtn3.disabled = true;
+            }
+
+            submitBtn.textContent = 'Uploading profile photo…';
+            setProgress(true, 'Uploading profile photo…', 60);
+
+            const photoFd = new FormData();
+            photoFd.append('_token', CSRF);
+            photoFd.append('profile_photo', profileFile, profileFile.name || 'profile.jpg');
+
+            const photoRes = await postFormWithProgress(photoUploadEndpoint, photoFd, function (p) {
+                setProgress(true, 'Uploading profile photo…', 55 + p * 0.4);
+            });
+
+            if (photoRes.ok && photoRes.data.success) {
+                setProgress(true, 'Registration complete! Opening portal…', 100);
                 submitBtn.textContent = 'Redirecting…';
-                window.location.href  = data.redirect_url;
+                window.location.href = photoRes.data.redirect_url || finalRedirectUrl;
                 return;
             }
 
-            showError(errEl, data.message || 'Registration failed. Please try again.');
+            setProgress(false);
+            showError(errEl, 'Your account was created, but the profile photo upload could not finish: ' + ((photoRes.data && photoRes.data.message) || 'Please try uploading again.'));
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Retry Photo Upload';
+            return;
         } catch {
-            showError(errEl, 'Could not reach the server. Check your connection and try again.');
+            setProgress(false);
+            if (accountCreatedState) {
+                showError(errEl, 'Your account was created safely, but the network dropped while uploading your profile photo. Click "Retry Photo Upload" below.');
+                submitBtn.textContent = 'Retry Photo Upload';
+            } else {
+                showError(errEl, 'Could not reach the server. Check your connection and try again.');
+                submitBtn.textContent = 'Create Account';
+            }
+            submitBtn.disabled = false;
         }
-
-        submitBtn.disabled    = false;
-        submitBtn.textContent = 'Create Account';
     });
 })();
 </script>

@@ -262,7 +262,7 @@ class StudentAssessmentTypeSeparationTest extends TestCase
         $dashResponse->assertOk()
             ->assertSee('Session Active')
             ->assertSee('CSC401')
-            ->assertSee('In Progress: Regular Entry &amp; Departure', false);
+            ->assertSee('Currently in progress');
     }
 
     /**

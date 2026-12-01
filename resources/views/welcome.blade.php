@@ -4,7 +4,7 @@
 
 @section('content')
 <style>
-    /* Restored original CERNIX homepage direction */
+    /* SAVES Institutional Portal Home */
     .home-frame { min-height: 100vh; background: var(--bg); }
     .hero {
         padding: 64px 24px 40px; position: relative; overflow: hidden;

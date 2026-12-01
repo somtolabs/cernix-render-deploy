@@ -1,8 +1,8 @@
-# CERNIX Project Media
+# SAVES Project Media
 
 Me and my coursemates at AGRIC LT after our project proposal defense.
 
-This image is included as project documentation/context media showing the team after the CERNIX project proposal defense. It is not used as student identity/passport media.
+This image is included as project documentation/context media showing the team after the SAVES project proposal defense. It is not used as student identity/passport media.
 
 They are documentation media only. They are not mock student passport photos, not official identity images, and are not assigned to any student record, Exam Access ID, examiner verification result, or admin identity view.
 

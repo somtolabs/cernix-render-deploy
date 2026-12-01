@@ -1,6 +1,6 @@
 # Render Deployment
 
-This guide deploys CERNIX as a Docker Web Service on Render with Render PostgreSQL.
+This guide deploys SAVES as a Docker Web Service on Render with Render PostgreSQL.
 
 ## 1. Confirm The Laravel Root
 
@@ -30,13 +30,13 @@ php artisan serve --host=0.0.0.0 --port="$APP_PORT"
 
 Create a Render PostgreSQL database and connect it to the web service.
 
-Render provides a PostgreSQL connection string as `DATABASE_URL`. CERNIX supports both `DATABASE_URL` and `DB_URL`, so either variable can point to the Render connection string.
+Render provides a PostgreSQL connection string as `DATABASE_URL`. SAVES supports both `DATABASE_URL` and `DB_URL`, so either variable can point to the Render connection string.
 
 ## 4. Required Environment Variables
 
 Set these on the Render Web Service. Store actual values in Render only:
 
-- `APP_NAME` set to `CERNIX`
+- `APP_NAME` set to `SAVES`
 - `APP_ENV` set to `production`
 - `APP_KEY` generated privately
 - `APP_JWT_SECRET` generated privately

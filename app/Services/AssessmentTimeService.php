@@ -13,6 +13,12 @@ class AssessmentTimeService
     public const TIMEZONE = 'Africa/Lagos';
     public const EARLY_WINDOW_MINUTES = 30;
     public const LATE_GRACE_MINUTES = 15;
+    public const RECENT_COMPLETION_DAYS = 3;
+
+    public const TIER_UPCOMING = 'upcoming';
+    public const TIER_CURRENT = 'current';
+    public const TIER_RECENTLY_COMPLETED = 'recently_completed';
+    public const TIER_HISTORICAL = 'historical';
 
     public const STATE_UPCOMING = 'upcoming';
     public const STATE_EARLY_SCANNING = 'early_scanning';
@@ -119,11 +125,15 @@ class AssessmentTimeService
                 explanation: 'Assessment record could not be found.',
                 badge_label: 'Not Found',
                 badge_class: 'aws-badge-invalid',
-                admin_action_required: 'Assessment record missing from database.'
+                admin_action_required: 'Assessment record missing from database.',
+                relative_label: 'Not found'
             );
         }
 
         $storedStatus = strtolower(trim((string) ($exam->status ?? 'scheduled')));
+        $tz = new DateTimeZone(self::TIMEZONE);
+        $currentNow = $now ? $now->copy()->setTimezone($tz) : Carbon::now($tz);
+
         if ($storedStatus === 'cancelled') {
             return new AssessmentTimeStatus(
                 state: self::STATE_CANCELLED,
@@ -139,11 +149,29 @@ class AssessmentTimeService
                 late_window_end: null,
                 explanation: 'This assessment has been cancelled. Scanning is disabled.',
                 badge_label: 'Cancelled',
-                badge_class: 'aws-badge-cancelled'
+                badge_class: 'aws-badge-cancelled',
+                relative_label: 'Cancelled',
+                temporal_tier: self::TIER_HISTORICAL,
+                tier_label: 'Cancelled'
             );
         }
 
         if ($storedStatus === 'completed') {
+            $compDateRaw = trim((string) ($exam->exam_date ?? ''));
+            $compDate = preg_match('/^\d{4}-\d{2}-\d{2}/', $compDateRaw, $cm) ? $cm[0] : '';
+            $isRecentCompleted = true;
+            if ($compDate !== '') {
+                try {
+                    $cDay = Carbon::parse($compDate, self::TIMEZONE)->endOfDay();
+                    $isRecentCompleted = ! $cDay->lt($currentNow->copy()->subDays(self::RECENT_COMPLETION_DAYS)->startOfDay());
+                } catch (Throwable) {
+                    $isRecentCompleted = false;
+                }
+            }
+            if (property_exists($exam, 'exam_session_is_active') && $exam->exam_session_is_active === false) {
+                $isRecentCompleted = false;
+            }
+
             return new AssessmentTimeStatus(
                 state: self::STATE_COMPLETED,
                 can_scan: false,
@@ -158,11 +186,17 @@ class AssessmentTimeService
                 late_window_end: null,
                 explanation: 'This assessment has been marked as completed. Scanning is closed.',
                 badge_label: 'Completed',
-                badge_class: 'aws-badge-completed'
+                badge_class: 'aws-badge-completed',
+                relative_label: $isRecentCompleted ? 'Recently completed' : ('Completed ' . ($compDate !== '' ? Carbon::parse($compDate, self::TIMEZONE)->format('d M Y') : '')),
+                temporal_tier: $isRecentCompleted ? self::TIER_RECENTLY_COMPLETED : self::TIER_HISTORICAL,
+                tier_label: $isRecentCompleted ? 'Recently Completed' : 'Historical'
             );
         }
 
-        $examDate = trim((string) ($exam->exam_date ?? ''));
+        $examDateRaw = trim((string) ($exam->exam_date ?? ''));
+        $examDate = preg_match('/^\d{4}-\d{2}-\d{2}/', $examDateRaw, $m) ? $m[0] : $examDateRaw;
+        $endDateRaw = trim((string) ($exam->end_date ?? ''));
+        $endDate = preg_match('/^\d{4}-\d{2}-\d{2}/', $endDateRaw, $em) ? $em[0] : $examDate;
         $startTime = trim((string) ($exam->start_time ?? ''));
         $endTime = trim((string) ($exam->end_time ?? ''));
 
@@ -193,16 +227,16 @@ class AssessmentTimeService
                 explanation: 'Assessment schedule is incomplete (' . implode(', ', $missing) . ' missing). Administrator correction required before scanning can start.',
                 badge_label: 'Invalid Schedule',
                 badge_class: 'aws-badge-invalid',
-                admin_action_required: 'Mandatory schedule fields (' . implode(', ', $missing) . ') are missing.'
+                admin_action_required: 'Mandatory schedule fields (' . implode(', ', $missing) . ') are missing.',
+                relative_label: 'Schedule incomplete',
+                temporal_tier: self::TIER_HISTORICAL,
+                tier_label: 'Schedule Incomplete'
             );
         }
 
-        $tz = new DateTimeZone(self::TIMEZONE);
-        $currentNow = $now ? $now->copy()->setTimezone($tz) : Carbon::now($tz);
-
         try {
             $parsedStart = Carbon::parse("{$examDate} {$startTime}", self::TIMEZONE);
-            $parsedEnd = Carbon::parse("{$examDate} {$endTime}", self::TIMEZONE);
+            $parsedEnd = Carbon::parse("{$endDate} {$endTime}", self::TIMEZONE);
         } catch (Throwable) {
             return new AssessmentTimeStatus(
                 state: self::STATE_INVALID_SCHEDULE,
@@ -219,7 +253,9 @@ class AssessmentTimeService
                 explanation: 'Assessment schedule contains an unparseable date or time.',
                 badge_label: 'Invalid Schedule',
                 badge_class: 'aws-badge-invalid',
-                admin_action_required: 'Invalid date or time format in timetable.'
+                admin_action_required: 'Invalid date or time format in timetable.',
+                temporal_tier: self::TIER_HISTORICAL,
+                tier_label: 'Schedule Incomplete'
             );
         }
 
@@ -239,15 +275,28 @@ class AssessmentTimeService
                 explanation: 'Assessment end time must be later than start time.',
                 badge_label: 'Invalid Schedule',
                 badge_class: 'aws-badge-invalid',
-                admin_action_required: 'End time is earlier than or equal to start time.'
+                admin_action_required: 'End time is earlier than or equal to start time.',
+                temporal_tier: self::TIER_HISTORICAL,
+                tier_label: 'Schedule Incomplete'
             );
         }
 
         $earlyStart = $parsedStart->copy()->subMinutes(self::EARLY_WINDOW_MINUTES);
         $lateEnd = $parsedEnd->copy()->addMinutes(self::LATE_GRACE_MINUTES);
+        $isCrossMidnight = ! $lateEnd->isSameDay($parsedStart);
+        $durationMins = (int) $parsedStart->diffInMinutes($parsedEnd);
+        $durationLabel = $this->formatMinutesCompact($durationMins);
 
         // Before 30-minute early window: Unavailable / Upcoming
         if ($currentNow->lt($earlyStart)) {
+            $minsToStart = max(1, (int) ceil($currentNow->diffInSeconds($parsedStart) / 60));
+            $relativeLabel = match (true) {
+                $minsToStart <= 90 => 'Starts in ' . $this->formatMinutesCompact($minsToStart),
+                $parsedStart->isSameDay($currentNow) => 'Today · starts at ' . $parsedStart->format('g:i A'),
+                $parsedStart->isSameDay($currentNow->copy()->addDay()) => 'Tomorrow · ' . $parsedStart->format('g:i A'),
+                default => 'Scheduled ' . $parsedStart->format('D, d M · g:i A'),
+            };
+
             return new AssessmentTimeStatus(
                 state: self::STATE_UPCOMING,
                 can_scan: false,
@@ -262,12 +311,19 @@ class AssessmentTimeService
                 late_window_end: $lateEnd,
                 explanation: 'Scanning opens at ' . $earlyStart->format('g:i A') . ' (30 minutes before scheduled start time).',
                 badge_label: 'Upcoming (Opens ' . $earlyStart->format('g:i A') . ')',
-                badge_class: 'aws-badge-upcoming'
+                badge_class: 'aws-badge-upcoming',
+                relative_label: $relativeLabel,
+                duration_label: $durationLabel,
+                temporal_tier: self::TIER_UPCOMING,
+                tier_label: 'Upcoming',
+                is_cross_midnight: $isCrossMidnight
             );
         }
 
         // Early scanning: exactly 30 minutes before start_time up to before start_time
         if ($currentNow->gte($earlyStart) && $currentNow->lt($parsedStart)) {
+            $minsToStart = max(1, (int) ceil($currentNow->diffInSeconds($parsedStart) / 60));
+
             return new AssessmentTimeStatus(
                 state: self::STATE_EARLY_SCANNING,
                 can_scan: true,
@@ -282,12 +338,19 @@ class AssessmentTimeService
                 late_window_end: $lateEnd,
                 explanation: 'Early scanning is open for student entry and check-in until ' . $parsedStart->format('g:i A') . '.',
                 badge_label: 'Early Scanning Open',
-                badge_class: 'aws-badge-early'
+                badge_class: 'aws-badge-early',
+                relative_label: 'Early check-in · starts in ' . $this->formatMinutesCompact($minsToStart),
+                duration_label: $durationLabel,
+                temporal_tier: self::TIER_CURRENT,
+                tier_label: 'Current Window',
+                is_cross_midnight: $isCrossMidnight
             );
         }
 
         // Regular scanning: exactly at start_time up to before end_time
         if ($currentNow->gte($parsedStart) && $currentNow->lt($parsedEnd)) {
+            $minsToEnd = max(1, (int) ceil($currentNow->diffInSeconds($parsedEnd) / 60));
+
             return new AssessmentTimeStatus(
                 state: self::STATE_IN_PROGRESS,
                 can_scan: true,
@@ -302,12 +365,19 @@ class AssessmentTimeService
                 late_window_end: $lateEnd,
                 explanation: 'Regular scanning is active for student entry and departure until ' . $parsedEnd->format('g:i A') . '.',
                 badge_label: 'In Progress (Active)',
-                badge_class: 'aws-badge-progress'
+                badge_class: 'aws-badge-progress',
+                relative_label: 'Currently in progress · ends in ' . $this->formatMinutesCompact($minsToEnd),
+                duration_label: $durationLabel,
+                temporal_tier: self::TIER_CURRENT,
+                tier_label: 'Current Window',
+                is_cross_midnight: $isCrossMidnight
             );
         }
 
         // Late scanning: exactly at end_time up to exactly end_time + 15 minutes (inclusive)
         if ($currentNow->gte($parsedEnd) && $currentNow->lte($lateEnd)) {
+            $minsToGrace = max(0, (int) ceil($currentNow->diffInSeconds($lateEnd) / 60));
+
             return new AssessmentTimeStatus(
                 state: self::STATE_LATE_SCANNING,
                 can_scan: true,
@@ -322,11 +392,26 @@ class AssessmentTimeService
                 late_window_end: $lateEnd,
                 explanation: 'Late scanning is open for student departure and script submission only until ' . $lateEnd->format('g:i A') . '. New student entry is disabled.',
                 badge_label: 'Late Scanning (Departure Only)',
-                badge_class: 'aws-badge-late'
+                badge_class: 'aws-badge-late',
+                relative_label: $minsToGrace > 0
+                    ? 'Departure grace active · closes in ' . $this->formatMinutesCompact($minsToGrace)
+                    : 'Departure grace closing at ' . $lateEnd->format('g:i A'),
+                duration_label: $durationLabel,
+                temporal_tier: self::TIER_CURRENT,
+                tier_label: 'Departure Grace',
+                is_cross_midnight: $isCrossMidnight
             );
         }
 
-        // After closing boundary: Closed / Ended
+        // After closing boundary: Closed / Ended — differentiate Recently Completed vs Historical
+        $isRecentClosed = ! $lateEnd->lt($currentNow->copy()->subDays(self::RECENT_COMPLETION_DAYS)->startOfDay());
+        if (property_exists($exam, 'exam_session_is_active') && $exam->exam_session_is_active === false) {
+            $isRecentClosed = false;
+        }
+        $endedLabel = $parsedEnd->isSameDay($currentNow)
+            ? 'Examination ended · closed at ' . $parsedEnd->format('g:i A')
+            : 'Ended ' . $parsedEnd->format('D, d M Y');
+
         return new AssessmentTimeStatus(
             state: self::STATE_ENDED,
             can_scan: false,
@@ -341,8 +426,80 @@ class AssessmentTimeService
             late_window_end: $lateEnd,
             explanation: 'The scanning window closed at ' . $lateEnd->format('g:i A') . '. Scanning is no longer permitted.',
             badge_label: 'Scanning Closed',
-            badge_class: 'aws-badge-ended'
+            badge_class: 'aws-badge-ended',
+            relative_label: $endedLabel,
+            duration_label: $durationLabel,
+            temporal_tier: $isRecentClosed ? self::TIER_RECENTLY_COMPLETED : self::TIER_HISTORICAL,
+            tier_label: $isRecentClosed ? 'Recently Completed' : 'Historical',
+            is_cross_midnight: $isCrossMidnight
         );
+    }
+
+    /**
+     * Format minutes cleanly in institutional human-readable style (e.g. "25 mins", "1h 40m").
+     */
+    public function formatMinutesCompact(int $minutes): string
+    {
+        if ($minutes < 60) {
+            return $minutes . ' min' . ($minutes === 1 ? '' : 's');
+        }
+        $hours = intdiv($minutes, 60);
+        $mins = $minutes % 60;
+
+        return $hours . 'h' . ($mins > 0 ? ' ' . $mins . 'm' : '');
+    }
+
+    /**
+     * Evaluate time_status onto each assessment object in one consistent Africa/Lagos pass.
+     *
+     * @template T of object
+     * @param iterable<int, T> $rows
+     * @return \Illuminate\Support\Collection<int, T>
+     */
+    public function evaluateCollection(iterable $rows, ?Carbon $now = null): \Illuminate\Support\Collection
+    {
+        $evalNow = ($now ? $now->copy() : $this->getNow())->setTimezone(new DateTimeZone(self::TIMEZONE));
+
+        return collect($rows)->map(function (object $row) use ($evalNow) {
+            $row->time_status = $this->getStatus($row, $evalNow);
+            if (! empty($row->time_status->duration_label)) {
+                $row->duration_label = $row->time_status->duration_label;
+            }
+
+            return $row;
+        });
+    }
+
+    /**
+     * Format a timestamp in Africa/Lagos with clear temporal recency context.
+     */
+    public static function formatHumanTimestamp(string|\DateTimeInterface|null $timestamp, ?\Carbon\CarbonInterface $lagosNow = null): string
+    {
+        if (empty($timestamp)) {
+            return '—';
+        }
+        try {
+            $tz = new DateTimeZone(self::TIMEZONE);
+            $now = ($lagosNow ? Carbon::instance($lagosNow) : Carbon::now($tz))->setTimezone($tz);
+            $dt = ($timestamp instanceof \DateTimeInterface
+                ? Carbon::instance($timestamp)
+                : Carbon::parse($timestamp)
+            )->setTimezone($tz);
+
+            if ($dt->isSameDay($now)) {
+                $minsAgo = (int) $dt->diffInMinutes($now);
+                if ($dt->lte($now) && $minsAgo < 60) {
+                    return $minsAgo <= 1 ? 'Just now · ' . $dt->format('H:i') : $minsAgo . 'm ago · Today ' . $dt->format('H:i');
+                }
+                return 'Today · ' . $dt->format('H:i');
+            }
+            if ($dt->isSameDay($now->copy()->subDay())) {
+                return 'Yesterday · ' . $dt->format('H:i');
+            }
+            return $dt->format('d M Y · H:i');
+        } catch (Throwable) {
+            return (string) $timestamp;
+        }
     }
 
     /**
@@ -378,10 +535,58 @@ class AssessmentTimeService
     }
 
     /**
+     * Evaluate whether a new QR entry pass may currently be generated for an assessment paper.
+     *
+     * @return array{allowed: bool, reason: ?string, time_status: AssessmentTimeStatus}
+     */
+    public function checkPassEligibility(object|array|int $assessment, ?AssessmentTimeStatus $ts = null): array
+    {
+        $ts ??= $this->getStatus($assessment);
+
+        if ($ts->isCancelled()) {
+            return [
+                'allowed'     => false,
+                'reason'      => 'This examination paper has been cancelled and QR pass generation is closed.',
+                'time_status' => $ts,
+            ];
+        }
+
+        if ($ts->isInvalidSchedule()) {
+            return [
+                'allowed'     => false,
+                'reason'      => 'Schedule details are incomplete for this examination paper. Contact the examination office.',
+                'time_status' => $ts,
+            ];
+        }
+
+        if ($ts->hasElapsed()) {
+            return [
+                'allowed'     => false,
+                'reason'      => 'This examination paper has already ended and new QR passes can no longer be generated.',
+                'time_status' => $ts,
+            ];
+        }
+
+        if ($ts->isLateScanning()) {
+            return [
+                'allowed'     => false,
+                'reason'      => 'Regular hall entry for this examination paper has closed (departure grace active). A new QR entry pass cannot be generated.',
+                'time_status' => $ts,
+            ];
+        }
+
+        return [
+            'allowed'     => true,
+            'reason'      => null,
+            'time_status' => $ts,
+        ];
+    }
+
+    /**
      * Determine whether an assessment requires prior school fee verification.
      * Tests and make-up examinations are unconditionally fee-exempt.
      */
-    public static function requiresPayment(object $exam): bool
+    public static function requiresPayment(object $exam, ?object $examination = null): bool
     {
         $type = self::normalizeType($exam->assessment_type ?? null);
         if ($type === self::TYPE_TEST || $type === self::TYPE_MAKEUP) {
@@ -395,6 +600,26 @@ class AssessmentTimeService
             && $paymentOverride !== null
         ) {
             return (bool) $paymentOverride;
+        }
+
+        $parentPayment = null;
+        if ($examination !== null && property_exists($examination, 'payment_required')) {
+            $parentPayment = $examination->payment_required;
+        } elseif (
+            ! empty($exam->examination_id)
+            && Schema::hasTable('examinations')
+            && Schema::hasColumn('examinations', 'payment_required')
+        ) {
+            $parentPayment = DB::table('examinations')
+                ->where('id', (int) $exam->examination_id)
+                ->value('payment_required');
+        }
+
+        if (
+            self::settingBoolean('allow_payment_not_required_exams', true)
+            && $parentPayment !== null
+        ) {
+            return (bool) $parentPayment;
         }
 
         return self::settingBoolean('default_exam_payment_required', true);

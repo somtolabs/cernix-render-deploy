@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
 use App\Models\OfficialStudent;
+use App\Services\AssessmentTimeService;
 use App\Services\AttendanceGroupingService;
 use App\Services\AuditService;
 use App\Services\MatriculationNumberService;
@@ -1671,8 +1672,14 @@ class AdminWebController extends Controller
         $totalSubmitted = 0;
         $confirmedCount = 0;
 
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+        $exam->exam_session_is_active = (bool) DB::table('exam_sessions')->where('session_id', $exam->exam_session_id)->value('is_active');
+
         foreach ($courses as $course) {
             $cid = (int) $course->id;
+            $course->exam_session_is_active = $exam->exam_session_is_active;
+            $course->time_status = $timeService->getStatus($course, $lagosNow);
             $course->eligible_count = (int) ($rosterCounts[$cid] ?? 0);
             $cIn = (int) ($attByCourse[$cid]['checked_in'] ?? 0);
             $sub = (int) ($attByCourse[$cid]['submitted'] ?? 0);
@@ -1687,6 +1694,7 @@ class AdminWebController extends Controller
             }
         }
 
+        $hasAllElapsed = $courses->isNotEmpty() && $courses->every(fn ($c) => $c->time_status->hasElapsed());
         $summary = [
             'courses_count'              => $courses->count(),
             'confirmed_courses'          => $confirmedCount,
@@ -1695,6 +1703,11 @@ class AdminWebController extends Controller
             'total_course_attendances'   => $totalCourseAttendances,
             'unique_present'             => $uniquePresent,
             'total_submitted'            => $totalSubmitted,
+            'has_all_elapsed'            => $hasAllElapsed,
+            'operational_courses'        => $courses->filter(fn ($c) => $c->time_status->isOperational())->count(),
+            'upcoming_courses'           => $courses->filter(fn ($c) => $c->time_status->isUpcoming())->count(),
+            'recent_courses'             => $courses->filter(fn ($c) => $c->time_status->isRecentlyCompleted())->count(),
+            'historical_courses'         => $courses->filter(fn ($c) => $c->time_status->isOldHistorical())->count(),
         ];
 
         $sessions    = DB::table('exam_sessions')->orderByDesc('session_id')->get();
@@ -1723,8 +1736,20 @@ class AdminWebController extends Controller
         }
 
         $hasExaminerCol = Schema::hasColumn('timetables', 'examiner_id');
+        $activeSession = DB::table('exam_sessions')->where('is_active', true)->first();
+        if (! $activeSession) {
+            return back()->withInput()->withErrors([
+                'exam_session_id' => 'No active academic session has been established yet. Ask the Super Admin to establish the academic session in Settings first.',
+            ]);
+        }
+        if ($request->filled('exam_session_id') && (int) $request->input('exam_session_id') !== (int) $activeSession->session_id) {
+            return back()->withInput()->withErrors([
+                'exam_session_id' => 'The established active academic session is protected and cannot be substituted while creating an examination.',
+            ]);
+        }
+
         $validated = $request->validate([
-            'exam_session_id'       => 'required|integer|exists:exam_sessions,session_id',
+            'exam_session_id'       => 'nullable|integer|exists:exam_sessions,session_id',
             'reference_code'        => 'required|string|max:40',
             'title'                 => 'required|string|max:255',
             'description'           => 'nullable|string|max:1000',
@@ -1736,6 +1761,10 @@ class AdminWebController extends Controller
             'default_end_time'      => 'nullable|required_with:default_start_time',
             'default_venue'         => 'nullable|string|max:255',
             'default_examiner_id'   => 'nullable|integer|exists:examiners,examiner_id',
+            'payment_required'      => 'nullable|in:inherit,1,0',
+            'shared_rrr_reference'  => 'nullable|string|max:50',
+            'remita_service_type_id'=> 'nullable|string|max:64',
+            'expected_fee_amount'   => 'nullable|numeric|min:0|max:99999999',
             'courses'               => 'nullable|array',
             'courses.*.course_code' => 'nullable|string|max:20',
             'courses.*.course_title'=> 'nullable|string|max:255',
@@ -1750,6 +1779,7 @@ class AdminWebController extends Controller
             'courses.*.confirm_register' => 'nullable|boolean',
         ]);
 
+        $validated['exam_session_id'] = (int) $activeSession->session_id;
         $refCode = strtoupper(trim($validated['reference_code']));
         $exists = DB::table('examinations')
             ->where('exam_session_id', $validated['exam_session_id'])
@@ -1821,10 +1851,34 @@ class AdminWebController extends Controller
         $adminName = (string) $request->session()->get('examiner_name', 'Admin');
         $assessType = $validated['assessment_type'] ?? 'exam';
         $timetableKey = $this->timetableKey();
+        $examPayMode = $validated['payment_required'] ?? 'inherit';
+        $examPayRequired = $examPayMode === 'inherit' ? null : ($examPayMode === '1');
+        $sharedRrr = ! empty($validated['shared_rrr_reference'])
+            ? strtoupper(trim((string) $validated['shared_rrr_reference']))
+            : null;
+        $remitaServiceTypeId = ! empty($validated['remita_service_type_id'])
+            ? trim((string) $validated['remita_service_type_id'])
+            : null;
+        $expectedFeeAmount = isset($validated['expected_fee_amount']) && $validated['expected_fee_amount'] !== ''
+            ? round((float) $validated['expected_fee_amount'], 2)
+            : null;
 
         try {
-            $examId = DB::transaction(function () use ($validated, $refCode, $assessType, $adminName, $resolvedCourses, $hasExaminerCol, $timetableKey, $request) {
-                $id = DB::table('examinations')->insertGetId([
+            $examId = DB::transaction(function () use (
+                $validated,
+                $refCode,
+                $assessType,
+                $adminName,
+                $resolvedCourses,
+                $hasExaminerCol,
+                $timetableKey,
+                $request,
+                $examPayRequired,
+                $sharedRrr,
+                $remitaServiceTypeId,
+                $expectedFeeAmount
+            ) {
+                $examInsert = [
                     'exam_session_id'       => $validated['exam_session_id'],
                     'reference_code'        => $refCode,
                     'title'                 => trim($validated['title']),
@@ -1841,7 +1895,21 @@ class AdminWebController extends Controller
                     'created_by'            => $adminName,
                     'created_at'            => now(),
                     'updated_at'            => now(),
-                ]);
+                ];
+                if (Schema::hasColumn('examinations', 'payment_required')) {
+                    $examInsert['payment_required'] = $examPayRequired;
+                }
+                if (Schema::hasColumn('examinations', 'shared_rrr_reference')) {
+                    $examInsert['shared_rrr_reference'] = $sharedRrr;
+                }
+                if (Schema::hasColumn('examinations', 'remita_service_type_id')) {
+                    $examInsert['remita_service_type_id'] = $remitaServiceTypeId;
+                }
+                if (Schema::hasColumn('examinations', 'expected_fee_amount')) {
+                    $examInsert['expected_fee_amount'] = $expectedFeeAmount;
+                }
+
+                $id = DB::table('examinations')->insertGetId($examInsert);
 
                 foreach ($resolvedCourses as $c) {
                     $row = [
@@ -1925,6 +1993,12 @@ class AdminWebController extends Controller
         $existing = DB::table('examinations')->where('id', $examination)->first();
         abort_unless($existing, 404);
 
+        if ($request->filled('exam_session_id') && (int) $request->input('exam_session_id') !== (int) $existing->exam_session_id) {
+            return back()->withInput()->withErrors([
+                'exam_session_id' => 'An existing examination\'s academic session is protected and cannot be reassigned.',
+            ]);
+        }
+
         $validated = $request->validate([
             'reference_code'        => 'required|string|max:40',
             'title'                 => 'required|string|max:255',
@@ -1937,6 +2011,10 @@ class AdminWebController extends Controller
             'default_end_time'      => 'nullable|required_with:default_start_time',
             'default_venue'         => 'nullable|string|max:255',
             'default_examiner_id'   => 'nullable|integer|exists:examiners,examiner_id',
+            'payment_required'      => 'nullable|in:inherit,1,0',
+            'shared_rrr_reference'  => 'nullable|string|max:50',
+            'remita_service_type_id'=> 'nullable|string|max:64',
+            'expected_fee_amount'   => 'nullable|numeric|min:0|max:99999999',
         ]);
 
         $refCode = strtoupper(trim($validated['reference_code']));
@@ -1958,7 +2036,19 @@ class AdminWebController extends Controller
             ]);
         }
 
-        DB::table('examinations')->where('id', $examination)->update([
+        $examPayMode = $validated['payment_required'] ?? 'inherit';
+        $examPayRequired = $examPayMode === 'inherit' ? null : ($examPayMode === '1');
+        $sharedRrr = ! empty($validated['shared_rrr_reference'])
+            ? strtoupper(trim((string) $validated['shared_rrr_reference']))
+            : null;
+        $remitaServiceTypeId = ! empty($validated['remita_service_type_id'])
+            ? trim((string) $validated['remita_service_type_id'])
+            : null;
+        $expectedFeeAmount = isset($validated['expected_fee_amount']) && $validated['expected_fee_amount'] !== ''
+            ? round((float) $validated['expected_fee_amount'], 2)
+            : null;
+
+        $examUpdate = [
             'reference_code'        => $refCode,
             'title'                 => trim($validated['title']),
             'description'           => $validated['description'] ?? null,
@@ -1971,12 +2061,26 @@ class AdminWebController extends Controller
             'default_venue'         => $validated['default_venue'] ?? null,
             'default_examiner_id'   => $validated['default_examiner_id'] ?? null,
             'updated_at'            => now(),
-        ]);
+        ];
+        if (Schema::hasColumn('examinations', 'payment_required')) {
+            $examUpdate['payment_required'] = $examPayRequired;
+        }
+        if (Schema::hasColumn('examinations', 'shared_rrr_reference')) {
+            $examUpdate['shared_rrr_reference'] = $sharedRrr;
+        }
+        if (Schema::hasColumn('examinations', 'remita_service_type_id')) {
+            $examUpdate['remita_service_type_id'] = $remitaServiceTypeId;
+        }
+        if (Schema::hasColumn('examinations', 'expected_fee_amount')) {
+            $examUpdate['expected_fee_amount'] = $expectedFeeAmount;
+        }
 
-        $this->audit('examination.updated', ['examination_id' => $examination, 'reference_code' => $refCode], $request);
+        DB::table('examinations')->where('id', $examination)->update($examUpdate);
+
+        $this->audit('examination.updated', ['examination_id' => $examination, 'reference_code' => $refCode, 'has_shared_rrr' => $sharedRrr !== null], $request);
 
         return redirect()->route('admin.examinations.show', $examination)
-            ->with('status', 'Examination arrangement and defaults updated. Existing course schedules remain independent.');
+            ->with('status', 'Examination arrangement and shared payment configuration updated. Individual paper schedules remain independent.');
     }
 
     public function examinationDestroy(Request $request, int $examination): RedirectResponse
@@ -2029,6 +2133,7 @@ class AdminWebController extends Controller
                 'timetables.*',
                 'exam_sessions.semester',
                 'exam_sessions.academic_year',
+                'exam_sessions.is_active as exam_session_is_active',
                 'departments.dept_name',
                 ...($hasExaminerId ? ['examiners.full_name as examiner_name'] : []),
                 ...($hasExaminations ? ['examinations.title as examination_title', 'examinations.reference_code as examination_reference'] : [])
@@ -2123,10 +2228,23 @@ class AdminWebController extends Controller
             : 0;
 
         $activeSession = DB::table('exam_sessions')->where('is_active', true)->first();
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+        $todayLagos = $lagosNow->toDateString();
+        $entries->setCollection($timeService->evaluateCollection($entries->getCollection(), $lagosNow));
 
         // Centralised Regular Examination Workspace Operational Metrics
         $examBaseQuery = fn () => DB::table('timetables')
             ->when($hasAssessmentType, fn ($q) => $q->where('assessment_type', 'exam'));
+
+        $todayExamRows = $examBaseQuery()
+            ->whereDate('exam_date', $todayLagos)
+            ->where('status', '!=', 'cancelled')
+            ->get();
+        $todayExamStatuses = $timeService->evaluateCollection($todayExamRows, $lagosNow);
+        $activeOrUpcomingTodayCount = $todayExamStatuses
+            ->filter(fn ($row) => $row->time_status?->isActiveOrUpcoming() ?? false)
+            ->count();
 
         $examWorkspaceMetrics = [
             'total_exams' => $examBaseQuery()->count(),
@@ -2144,7 +2262,7 @@ class AdminWebController extends Controller
                     $q->whereNull('register_status')->orWhere('register_status', '!=', 'confirmed');
                 })->count()
                 : $examBaseQuery()->count(),
-            'today_exams' => $examBaseQuery()->whereDate('exam_date', now()->toDateString())->count(),
+            'today_exams' => $activeOrUpcomingTodayCount,
             'live_checked_in' => $hasAttendanceRecords
                 ? DB::table('attendance_records')
                     ->join('timetables', 'attendance_records.timetable_id', '=', 'timetables.id')
@@ -2210,7 +2328,7 @@ class AdminWebController extends Controller
         $allExaminations = $hasExaminations
             ? DB::table('examinations')
                 ->leftJoin('exam_sessions', 'examinations.exam_session_id', '=', 'exam_sessions.session_id')
-                ->select('examinations.*', 'exam_sessions.semester', 'exam_sessions.academic_year')
+                ->select('examinations.*', 'exam_sessions.semester', 'exam_sessions.academic_year', 'exam_sessions.is_active as exam_session_is_active')
                 ->orderByDesc('examinations.id')
                 ->get()
             : collect();
@@ -2224,7 +2342,7 @@ class AdminWebController extends Controller
             $examIds = $examinations->pluck('id')->all();
             $ttGrouped = DB::table('timetables')
                 ->whereIn('examination_id', $examIds)
-                ->select('id', 'examination_id', 'register_status')
+                ->select('id', 'examination_id', 'register_status', 'exam_date', 'start_time', 'end_time', 'status')
                 ->get()
                 ->groupBy('examination_id');
 
@@ -2244,6 +2362,40 @@ class AdminWebController extends Controller
                 $exGroup->unique_candidates = ! empty($cIds) && $hasTimetableStudents
                     ? DB::table('timetable_students')->whereIn('timetable_id', $cIds)->distinct()->count('matric_no')
                     : 0;
+
+                // Determine aggregate temporal tier from member courses or default_exam_date + session active status
+                $linkedStatuses = $linked->map(function ($c) use ($timeService, $lagosNow, $exGroup) {
+                    $c->exam_session_is_active = (bool) ($exGroup->exam_session_is_active ?? true);
+                    return $timeService->getStatus($c, $lagosNow);
+                });
+                if ($linkedStatuses->isEmpty() && ! empty($exGroup->default_exam_date)) {
+                    $linkedStatuses = collect([$timeService->getStatus((object) [
+                        'exam_date' => $exGroup->default_exam_date,
+                        'start_time' => $exGroup->default_start_time ?? '09:00:00',
+                        'end_time' => $exGroup->default_end_time ?? '12:00:00',
+                        'status' => $exGroup->status ?? 'scheduled',
+                        'exam_session_is_active' => (bool) ($exGroup->exam_session_is_active ?? true),
+                    ], $lagosNow)]);
+                }
+                if (! (bool) ($exGroup->exam_session_is_active ?? true)) {
+                    $exGroup->temporal_tier = AssessmentTimeService::TIER_HISTORICAL;
+                    $exGroup->tier_label = 'Previous Session';
+                } elseif ($linkedStatuses->contains(fn ($s) => $s->isOperational())) {
+                    $exGroup->temporal_tier = AssessmentTimeService::TIER_CURRENT;
+                    $exGroup->tier_label = 'Current Examination';
+                } elseif ($linkedStatuses->contains(fn ($s) => $s->isUpcoming())) {
+                    $exGroup->temporal_tier = AssessmentTimeService::TIER_UPCOMING;
+                    $exGroup->tier_label = 'Upcoming Examination';
+                } elseif ($linkedStatuses->contains(fn ($s) => $s->isRecentlyCompleted())) {
+                    $exGroup->temporal_tier = AssessmentTimeService::TIER_RECENTLY_COMPLETED;
+                    $exGroup->tier_label = 'Recently Completed';
+                } elseif ($linkedStatuses->isNotEmpty()) {
+                    $exGroup->temporal_tier = AssessmentTimeService::TIER_HISTORICAL;
+                    $exGroup->tier_label = 'Previous Examination';
+                } else {
+                    $exGroup->temporal_tier = AssessmentTimeService::TIER_UPCOMING;
+                    $exGroup->tier_label = 'Planned';
+                }
             }
         }
 
@@ -2278,6 +2430,19 @@ class AdminWebController extends Controller
         }
 
         $data = $this->validateTimetable($request);
+        $activeSession = DB::table('exam_sessions')->where('is_active', true)->first();
+        if (! $activeSession) {
+            return back()->withInput()->withErrors([
+                'exam_session_id' => 'No active academic session is established. A Super Admin must establish the academic session first.',
+            ]);
+        }
+        if ($request->filled('exam_session_id') && (int) $request->input('exam_session_id') !== (int) $activeSession->session_id) {
+            return back()->withInput()->withErrors([
+                'exam_session_id' => 'Assessments can only be scheduled under the established active academic session.',
+            ]);
+        }
+        $data['exam_session_id'] = (int) $activeSession->session_id;
+
         $timetableKey = $this->timetableKey();
         $enrollmentMode = $request->input('enrollment_mode', 'manual');
 
@@ -2381,8 +2546,15 @@ class AdminWebController extends Controller
         }
 
         $key = $this->timetableKey();
-        abort_unless(DB::table('timetables')->where($key, $entry)->exists(), 404);
+        $existingEntry = DB::table('timetables')->where($key, $entry)->first();
+        abort_unless($existingEntry, 404);
+        if ($request->filled('exam_session_id') && (int) $request->input('exam_session_id') !== (int) $existingEntry->exam_session_id) {
+            return back()->withInput()->withErrors([
+                'exam_session_id' => 'The academic session of an existing assessment is protected and cannot be modified.',
+            ]);
+        }
         $data = $this->validateTimetable($request);
+        $data['exam_session_id'] = (int) $existingEntry->exam_session_id;
 
         try {
             DB::table('timetables')->where($key, $entry)->update($data + ['updated_at' => now()]);
@@ -3393,28 +3565,6 @@ class AdminWebController extends Controller
             'role' => $request->session()->get('examiner_role', 'admin'),
             'is_super_admin' => $this->isSuperAdminSession($request),
         ];
-        $storedDemoMode = $this->setting('demo_mode_enabled', 'false');
-        $environmentDemoMode = app()->environment(['local', 'testing', 'staging']);
-        $configuredDemoMode = (bool) config('app.cernix_demo_mode', false);
-        $envDemoMode = $environmentDemoMode || $configuredDemoMode;
-        $demoSource = match (true) {
-            $environmentDemoMode => 'Environment: ' . app()->environment(),
-            app()->environment('production') && $configuredDemoMode => 'Public Demo Mode Enabled',
-            $configuredDemoMode => 'CERNIX_DEMO_MODE=true',
-            default => 'Not enabled',
-        };
-        $demoStatus = [
-            'app_env' => app()->environment(),
-            'enabled' => DepartmentFees::isDemoMode(),
-            'environment_enabled' => $envDemoMode,
-            'environment_demo_enabled' => $environmentDemoMode,
-            'configured_demo_enabled' => $configuredDemoMode,
-            'source' => $demoSource,
-            'stored_enabled' => in_array(strtolower((string) $storedDemoMode), ['1', 'true', 'yes', 'on'], true),
-            'mock_sis_records' => $this->safeCount('mock_sis'),
-            'demo_passports' => count(glob(public_path('demo-passports/student-*.jpg')) ?: []),
-            'mock_remita' => DepartmentFees::isDemoMode() ? 'Enabled for TEST- demo payments' : 'Production Remita path',
-        ];
         $verificationRules = [
             'One-time QR verification' => 'Enabled',
             'Repeated scan detection' => 'Enabled',
@@ -3468,7 +3618,6 @@ class AdminWebController extends Controller
             'departmentFees',
             'currentAdmin',
             'permissions',
-            'demoStatus',
             'verificationRules',
             'scannerStatus',
             'accessOverview',
@@ -3493,7 +3642,7 @@ class AdminWebController extends Controller
         }
 
         $data = $request->validate([
-            'system_mode'                      => ['required', Rule::in(['demo', 'live'])],
+            'system_mode'                      => ['nullable', Rule::in(['demo', 'live'])],
             'require_photo_approval_before_qr' => ['nullable', 'boolean'],
             'allow_payment_not_required_exams' => ['nullable', 'boolean'],
             'default_exam_payment_required'    => ['nullable', 'boolean'],
@@ -3512,7 +3661,10 @@ class AdminWebController extends Controller
             'require_id_card_upload', 'photo_resubmit_allowed', 'attendance_tracking_enabled',
         ];
 
-        $settings = ['system_mode' => $data['system_mode']];
+        $previousMode = $this->setting('system_mode', 'live');
+        $resolvedMode = $data['system_mode'] ?? $previousMode;
+
+        $settings = ['system_mode' => $resolvedMode];
         foreach ($boolKeys as $k) {
             $settings[$k] = $request->boolean($k) ? 'true' : 'false';
         }
@@ -3523,15 +3675,13 @@ class AdminWebController extends Controller
             $settings['institution_name'] = trim($data['institution_name']);
         }
 
-        $previousMode = $this->setting('system_mode', 'live');
-
         foreach ($settings as $key => $value) {
             $this->setSetting($key, $value);
         }
 
         // Auto-purge demo data when switching from demo to live
         $purgeReport = null;
-        if ($data['system_mode'] === 'live' && $previousMode !== 'live') {
+        if ($resolvedMode === 'live' && $previousMode !== 'live') {
             try {
                 $purgeReport = \App\Support\SystemMode::purgeDemoData();
                 Log::info('Auto-purged demo data on live mode activation', $purgeReport);
@@ -3547,7 +3697,7 @@ class AdminWebController extends Controller
             'demo_purged' => $purgeReport !== null,
         ], $request);
 
-        $msg = 'Live-phase controls updated.';
+        $msg = 'Institutional settings updated.';
         if ($purgeReport) {
             $total = array_sum($purgeReport);
             $msg .= " Demo data purged ({$total} records removed).";
@@ -3668,77 +3818,127 @@ class AdminWebController extends Controller
         return back()->with('status', 'System branding image updated.');
     }
 
-    public function sessionActivate(Request $request, int $session): RedirectResponse
+    public function sessionEstablish(Request $request): RedirectResponse|\Illuminate\Http\Response|\Illuminate\Http\JsonResponse
     {
         if ($response = $this->guardAdmin($request)) {
             return $response;
         }
 
         if (! Roles::canManageSessions($request->session()->get('examiner_role'))) {
-            return back()->withErrors(['permission' => 'Only a Super Admin can change the active session.']);
+            $msg = 'Only a Super Admin can configure and establish the institutional academic session.';
+            return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
         }
 
-        abort_unless(DB::table('exam_sessions')->where('session_id', $session)->exists(), 404);
-        DB::transaction(function () use ($session) {
-            DB::table('exam_sessions')->update(['is_active' => false, 'updated_at' => now()]);
-            DB::table('exam_sessions')->where('session_id', $session)->update(['is_active' => true, 'updated_at' => now()]);
-        });
-        $this->audit('session.activated', ['session_id' => $session], $request);
-
-        return back()->with('status', 'Active session updated.');
-    }
-
-    public function sessionClose(Request $request, int $session): RedirectResponse
-    {
-        if ($response = $this->guardAdmin($request)) {
-            return $response;
-        }
-
-        if (! Roles::canManageSessions($request->session()->get('examiner_role'))) {
-            return back()->withErrors(['permission' => 'Only a Super Admin can close an active session.']);
-        }
-
-        DB::table('exam_sessions')->where('session_id', $session)->update(['is_active' => false, 'updated_at' => now()]);
-        $this->audit('session.closed', ['session_id' => $session], $request);
-
-        return back()->with('status', 'Session closed.');
-    }
-
-    public function sessionUpdate(Request $request, int $session): RedirectResponse
-    {
-        if ($response = $this->guardAdmin($request)) {
-            return $response;
-        }
-
-        if (! Roles::canManageSessions($request->session()->get('examiner_role'))) {
-            return back()->withErrors(['permission' => 'Only a Super Admin can edit session details.']);
+        $establishedExists = DB::table('exam_sessions')->where('is_active', true)->exists();
+        if ($establishedExists) {
+            $msg = 'The active academic session has already been established and is protected against casual changes.';
+            return $request->expectsJson()
+                ? response()->json(['message' => $msg], 409)
+                : back()->withErrors(['session' => $msg]);
         }
 
         $data = $request->validate([
             'semester'      => ['required', Rule::in(['First Semester', 'Second Semester'])],
             'academic_year' => ['required', 'string', 'regex:/^\d{4}\/\d{4}$/'],
+            'fee_amount'    => ['nullable', 'numeric', 'min:0', 'max:99999999'],
         ]);
 
-        // Validate the year range makes sense (second year = first year + 1)
         [$y1, $y2] = explode('/', $data['academic_year']);
         if ((int) $y2 !== (int) $y1 + 1) {
-            return back()->withErrors(['academic_year' => 'Academic year must be in YYYY/YYYY format where second year is first year plus one (e.g. 2025/2026).']);
+            return back()->withInput()->withErrors(['academic_year' => 'Academic year must be YYYY/YYYY where second year is first year plus one (e.g. 2025/2026).']);
         }
 
-        abort_unless(DB::table('exam_sessions')->where('session_id', $session)->exists(), 404);
-
-        DB::table('exam_sessions')->where('session_id', $session)->update([
+        $now = now();
+        $actor = (string) ($request->session()->get('examiner_username') ?? 'super_admin');
+        $payload = [
             'semester'      => $data['semester'],
             'academic_year' => $data['academic_year'],
-        ]);
+            'fee_amount'    => isset($data['fee_amount']) ? round((float) $data['fee_amount'], 2) : 100000.00,
+            'aes_key'       => bin2hex(random_bytes(32)),
+            'hmac_secret'   => bin2hex(random_bytes(32)),
+            'is_active'     => true,
+            'created_at'    => $now,
+            'updated_at'    => $now,
+        ];
+        if (Schema::hasColumn('exam_sessions', 'is_locked')) {
+            $payload['is_locked'] = true;
+            $payload['established_at'] = $now;
+            $payload['established_by'] = $actor;
+        }
 
-        $this->audit('session.updated', [
-            'session_id'    => $session,
+        $id = (int) DB::table('exam_sessions')->insertGetId($payload, 'session_id');
+        $this->audit('session.established', [
+            'session_id'    => $id,
             'semester'      => $data['semester'],
             'academic_year' => $data['academic_year'],
         ], $request);
 
-        return back()->with('status', 'Session details updated.');
+        return back()->with('status', 'Academic session established and protected for institutional operations.');
+    }
+
+    public function sessionActivate(Request $request, int $session): RedirectResponse|\Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Roles::canManageSessions($request->session()->get('examiner_role'))) {
+            $msg = 'Only a Super Admin can configure or establish the active academic session.';
+            return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
+        }
+
+        abort_unless(DB::table('exam_sessions')->where('session_id', $session)->exists(), 404);
+
+        if (DB::table('exam_sessions')->where('is_active', true)->exists()) {
+            $msg = 'The active academic session is already established and protected. It cannot be casually switched.';
+            return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
+        }
+
+        $now = now();
+        $updates = ['is_active' => true, 'updated_at' => $now];
+        if (Schema::hasColumn('exam_sessions', 'is_locked')) {
+            $updates['is_locked'] = true;
+            $updates['established_at'] = $now;
+            $updates['established_by'] = (string) ($request->session()->get('examiner_username') ?? 'super_admin');
+        }
+
+        DB::table('exam_sessions')->where('session_id', $session)->update($updates);
+        $this->audit('session.established', ['session_id' => $session], $request);
+
+        return back()->with('status', 'Academic session established and protected.');
+    }
+
+    public function sessionClose(Request $request, int $session): RedirectResponse|\Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Roles::canManageSessions($request->session()->get('examiner_role'))) {
+            $msg = 'Only a Super Admin has authority over academic session configuration.';
+            return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
+        }
+
+        $msg = 'Established academic sessions are immutable institutional records and cannot be casually closed.';
+        return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
+    }
+
+    public function sessionUpdate(Request $request, int $session): RedirectResponse|\Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+    {
+        if ($response = $this->guardAdmin($request)) {
+            return $response;
+        }
+
+        if (! Roles::canManageSessions($request->session()->get('examiner_role'))) {
+            $msg = 'Only a Super Admin has authority over academic session configuration.';
+            return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
+        }
+
+        $target = DB::table('exam_sessions')->where('session_id', $session)->first();
+        abort_unless($target, 404);
+
+        $msg = 'Established academic sessions are protected from casual edits to preserve timetable, payment, and credential integrity.';
+        return $request->expectsJson() ? response()->json(['message' => $msg], 403) : response($msg, 403);
     }
 
     public function clearDemoData(Request $request): RedirectResponse
@@ -4288,12 +4488,19 @@ class AdminWebController extends Controller
                 if ($selected) {
                     $payment = DB::table('payment_records')->where('student_id', $matric)->orderByDesc('verified_at')->first();
                     $token = DB::table('qr_tokens')->where('student_id', $matric)->orderByDesc('issued_at')->first();
-                    $scans = DB::table('verification_logs')
+                    $hasVlTt = Schema::hasColumn('verification_logs', 'timetable_id');
+                    $scansQuery = DB::table('verification_logs')
                         ->join('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
                         ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
-                        ->leftJoin('timetables', 'verification_logs.timetable_id', '=', 'timetables.id')
-                        ->where('qr_tokens.student_id', $matric)
-                        ->select('verification_logs.*', 'examiners.full_name as examiner_name', 'timetables.course_code')
+                        ->where('qr_tokens.student_id', $matric);
+                    if ($hasVlTt) {
+                        $scansQuery->leftJoin('timetables', 'verification_logs.timetable_id', '=', 'timetables.id');
+                    }
+                    $scans = $scansQuery->select(
+                            'verification_logs.*',
+                            'examiners.full_name as examiner_name',
+                            $hasVlTt ? 'timetables.course_code' : DB::raw('NULL as course_code')
+                        )
                         ->orderByDesc('verification_logs.timestamp')
                         ->limit(25)
                         ->get();
@@ -4314,14 +4521,19 @@ class AdminWebController extends Controller
                             ->limit(20)
                             ->get()
                         : collect();
-                    $nextExam = !empty($selected->department_id) ? DB::table('timetables')
-                        ->where('department_id', $selected->department_id)
-                        ->where('level', (string) ($selected->level ?? ''))
-                        ->where('exam_session_id', $selected->session_id)
-                        ->whereDate('exam_date', '>=', today())
-                        ->orderBy('exam_date')
-                        ->orderBy('start_time')
-                        ->first() : null;
+                    $timeService = app(AssessmentTimeService::class);
+                    $nextExam = !empty($selected->department_id)
+                        ? DB::table('timetables')
+                            ->where('department_id', $selected->department_id)
+                            ->where('level', (string) ($selected->level ?? ''))
+                            ->where('exam_session_id', $selected->session_id)
+                            ->whereNotIn('status', ['cancelled', 'completed'])
+                            ->whereDate('exam_date', '>=', $timeService->getTodayDateString())
+                            ->orderBy('exam_date')
+                            ->orderBy('start_time')
+                            ->get()
+                            ->first(fn ($row) => $timeService->getStatus($row)->isActiveOrUpcoming())
+                        : null;
                     $trace = compact('payment', 'token', 'scans', 'attendances', 'nextExam') + ['counts' => $scans->groupBy('decision')->map->count()];
                 }
             }
@@ -4333,9 +4545,12 @@ class AdminWebController extends Controller
     private function dashboardPayload(Request $request): array
     {
         $activeSession = DB::table('exam_sessions')->where('is_active', true)->first();
-        $today = now()->toDateString();
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+        $todayLagos = $lagosNow->toDateString();
         $isLive = \App\Support\SystemMode::isLive();
         $demoMatrics = $isLive ? \App\Support\SystemMode::demoMatricNumbers() : collect();
+        $isSuperAdmin = $this->isSuperAdminSession($request);
 
         $scanCounts = DB::table('verification_logs')
             ->when($isLive && $demoMatrics->isNotEmpty(), function ($q) use ($demoMatrics) {
@@ -4347,55 +4562,76 @@ class AdminWebController extends Controller
             ->pluck('aggregate', 'decision');
 
         $hasRegisterStatusCol = Schema::hasTable('timetables') && Schema::hasColumn('timetables', 'register_status');
-        $hasTimetableStudents = Schema::hasTable('timetable_students');
         $hasAttendanceRecords = Schema::hasTable('attendance_records');
 
-        $todaysExams = DB::table('timetables')
-            ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
-            ->whereDate('exam_date', $today)
-            ->select('timetables.*', 'departments.dept_name')
-            ->orderBy('start_time')
-            ->limit(8)
-            ->get()
-            ->map(function ($row) use ($hasRegisterStatusCol, $hasTimetableStudents, $hasAttendanceRecords) {
-                $row->canonical_type = \App\Services\AssessmentTimeService::normalizeType($row->assessment_type ?? null);
-                if (!empty($row->start_time) && !empty($row->end_time)) {
-                    try {
-                        $mins = (int) Carbon::parse($row->start_time)->diffInMinutes(Carbon::parse($row->end_time));
-                        $h = intdiv($mins, 60);
-                        $m = $mins % 60;
-                        $row->duration_label = trim(($h > 0 ? "{$h}h " : '') . ($m > 0 ? "{$m}m" : ($h > 0 ? '' : '0m')));
-                    } catch (\Throwable) {
-                        $row->duration_label = '—';
+        // Single lightweight pass across active-session / today timetables using Africa/Lagos AssessmentTimeService
+        $timePulse = [
+            'active_now'      => 0,
+            'early_window'    => 0,
+            'in_progress'     => 0,
+            'departure_grace' => 0,
+            'upcoming_today'  => 0,
+            'upcoming_total'  => 0,
+            'ended_today'     => 0,
+            'invalid_schedule'=> 0,
+            'unconfirmed_active_or_upcoming' => 0,
+        ];
+        if (Schema::hasTable('timetables')) {
+            $pulseRows = DB::table('timetables')
+                ->when($activeSession, fn ($q) => $q->where('exam_session_id', $activeSession->session_id))
+                ->where('status', '!=', 'cancelled')
+                ->select('id', 'exam_date', 'start_time', 'end_time', 'status', ...($hasRegisterStatusCol ? ['register_status'] : []))
+                ->get();
+
+            foreach ($pulseRows as $row) {
+                $ts = $timeService->getStatus($row, $lagosNow);
+                $isTodayRow = $ts->start_time?->isSameDay($lagosNow)
+                    || substr((string) ($row->exam_date ?? ''), 0, 10) === $todayLagos;
+
+                if ($ts->state === AssessmentTimeService::STATE_EARLY_SCANNING) {
+                    $timePulse['early_window']++;
+                    $timePulse['active_now']++;
+                } elseif ($ts->state === AssessmentTimeService::STATE_IN_PROGRESS) {
+                    $timePulse['in_progress']++;
+                    $timePulse['active_now']++;
+                } elseif ($ts->state === AssessmentTimeService::STATE_LATE_SCANNING) {
+                    $timePulse['departure_grace']++;
+                    $timePulse['active_now']++;
+                } elseif ($ts->state === AssessmentTimeService::STATE_UPCOMING) {
+                    $timePulse['upcoming_total']++;
+                    if ($isTodayRow) {
+                        $timePulse['upcoming_today']++;
                     }
-                } else {
-                    $row->duration_label = 'Incomplete time';
+                } elseif ($ts->state === AssessmentTimeService::STATE_ENDED && $isTodayRow) {
+                    $timePulse['ended_today']++;
+                } elseif ($ts->state === AssessmentTimeService::STATE_INVALID_SCHEDULE) {
+                    $timePulse['invalid_schedule']++;
                 }
-                $row->enrolled_count = $hasTimetableStudents
-                    ? (int) DB::table('timetable_students')->where('timetable_id', $row->id)->count()
-                    : 0;
-                $row->checked_in_count = $hasAttendanceRecords
-                    ? (int) DB::table('attendance_records')->where('timetable_id', $row->id)->count()
-                    : 0;
-                $row->is_register_confirmed = $hasRegisterStatusCol
-                    ? (($row->register_status ?? 'incomplete') === 'confirmed')
-                    : ($row->enrolled_count > 0);
-                return $row;
-            });
 
-        $recentLogs = $this->verificationLogQuery(new Request())
-            ->whereIn('verification_logs.decision', ['DUPLICATE', 'REJECTED'])
-            ->limit(6)
-            ->get();
-
-        if ($recentLogs->isEmpty()) {
-            $recentLogs = $this->verificationLogQuery(new Request())->limit(6)->get();
+                if ($ts->isActiveOrUpcoming() && (! $hasRegisterStatusCol || ($row->register_status ?? 'incomplete') !== 'confirmed')) {
+                    $timePulse['unconfirmed_active_or_upcoming']++;
+                }
+            }
         }
 
-        $recentActivity = DB::table('audit_log')
-            ->orderByDesc('timestamp')
-            ->limit(6)
-            ->get();
+        // Role-focused activity feed: recent audit events for Super Admin, recent scan verification events for Operations Admin
+        $recentLogs = collect();
+        $recentActivity = collect();
+        if ($isSuperAdmin) {
+            $recentActivity = DB::table('audit_log')
+                ->orderByDesc('timestamp')
+                ->limit(6)
+                ->get();
+        } else {
+            $recentLogs = $this->verificationLogQuery(new Request())
+                ->whereIn('verification_logs.decision', ['DUPLICATE', 'REJECTED'])
+                ->limit(6)
+                ->get();
+
+            if ($recentLogs->isEmpty()) {
+                $recentLogs = $this->verificationLogQuery(new Request())->limit(6)->get();
+            }
+        }
 
         $metrics = [
             'official_students' => $this->safeCount('official_students'),
@@ -4410,21 +4646,9 @@ class AdminWebController extends Controller
             'pending_photo_change_requests' => Schema::hasTable('profile_photo_change_requests')
                 ? DB::table('profile_photo_change_requests')->where('status', 'pending')->count()
                 : 0,
-            'unconfirmed_registers' => Schema::hasTable('timetables')
-                ? DB::table('timetables')
-                    ->when($activeSession, fn ($q) => $q->where('exam_session_id', $activeSession->session_id))
-                    ->where('status', '!=', 'cancelled')
-                    ->when($hasRegisterStatusCol, fn ($q) => $q->where(fn ($sub) => $sub->whereNull('register_status')->orWhere('register_status', '!=', 'confirmed')))
-                    ->count()
-                : 0,
+            'unconfirmed_registers' => $timePulse['unconfirmed_active_or_upcoming'],
             // end_time is a SQL TIME column; never compare to '' for PostgreSQL compatibility
-            'missing_end_times' => Schema::hasTable('timetables')
-                ? DB::table('timetables')
-                    ->when($activeSession, fn ($q) => $q->where('exam_session_id', $activeSession->session_id))
-                    ->where('status', '!=', 'cancelled')
-                    ->whereNull('end_time')
-                    ->count()
-                : 0,
+            'missing_end_times' => $timePulse['invalid_schedule'],
             'students' => Schema::hasTable('students')
                 ? DB::table('students')
                     ->when($isLive && $demoMatrics->isNotEmpty(), fn ($q) => $q->whereNotIn('matric_no', $demoMatrics))
@@ -4445,55 +4669,18 @@ class AdminWebController extends Controller
             'approved' => (int) ($scanCounts['APPROVED'] ?? 0),
             'rejected' => (int) ($scanCounts['REJECTED'] ?? 0),
             'duplicate' => (int) ($scanCounts['DUPLICATE'] ?? 0),
-            'today_exams' => $todaysExams->count(),
+            'today_exams' => $timePulse['active_now'] + $timePulse['upcoming_today'],
+            'active_exams_now' => $timePulse['active_now'],
             'examiners' => $this->safeCount('examiners'),
             'examiner_users' => Schema::hasTable('examiners') ? DB::table('examiners')->where('role', 'examiner')->count() : 0,
             'admin_users' => Schema::hasTable('examiners') ? DB::table('examiners')->whereIn('role', ['admin', 'super_admin'])->count() : 0,
             'departments' => $this->safeCount('departments'),
-            'audit_events' => $this->safeCount('audit_log'),
-            'pending_course_passes' => $activeSession && Schema::hasColumn('qr_tokens', 'timetable_id')
-                ? (Schema::hasTable('timetable_students') && DB::table('timetable_students')->exists()
-                    ? DB::table('timetable_students')
-                        ->join('timetables', 'timetable_students.timetable_id', '=', 'timetables.id')
-                        ->leftJoin('qr_tokens', function ($join) {
-                            $join->on('timetable_students.matric_no', '=', 'qr_tokens.student_id')
-                                ->on('timetables.id', '=', 'qr_tokens.timetable_id')
-                                ->whereIn('qr_tokens.status', ['UNUSED', 'USED']);
-                        })
-                        ->where('timetables.exam_session_id', $activeSession->session_id)
-                        ->where('timetables.status', '!=', 'cancelled')
-                        ->whereNull('qr_tokens.token_id')
-                        ->count()
-                    : DB::table('students')
-                        ->join('timetables', function ($join) {
-                            $join->on('students.session_id', '=', 'timetables.exam_session_id')
-                                ->on('students.department_id', '=', 'timetables.department_id')
-                                ->on('students.level', '=', 'timetables.level');
-                        })
-                        ->leftJoin('qr_tokens', function ($join) {
-                            $join->on('students.matric_no', '=', 'qr_tokens.student_id')
-                                ->on('timetables.id', '=', 'qr_tokens.timetable_id')
-                                ->whereIn('qr_tokens.status', ['UNUSED', 'USED']);
-                        })
-                        ->where('timetables.exam_session_id', $activeSession->session_id)
-                        ->where('timetables.status', '!=', 'cancelled')
-                        ->whereNull('qr_tokens.token_id')
-                        ->count())
-                : 0,
+            'audit_events' => $isSuperAdmin ? $this->safeCount('audit_log') : 0,
         ];
 
         $riskMetrics = [
             'duplicate_scans' => $metrics['duplicate'],
             'rejected_scans' => $metrics['rejected'],
-            'paid_without_qr' => Schema::hasTable('payment_records') && Schema::hasTable('qr_tokens')
-                ? DB::table('payment_records')
-                    ->leftJoin('qr_tokens', 'payment_records.student_id', '=', 'qr_tokens.student_id')
-                    ->whereNull('qr_tokens.token_id')
-                    ->count()
-                : 0,
-            'missing_passports' => Schema::hasTable('students')
-                ? DB::table('students')->where(fn ($query) => $query->whereNull('photo_path')->orWhere('photo_path', ''))->count()
-                : 0,
             'inactive_examiners' => Schema::hasTable('examiners')
                 ? DB::table('examiners')->where('is_active', false)->count()
                 : 0,
@@ -4502,39 +4689,21 @@ class AdminWebController extends Controller
         $readiness = collect([
             ['label' => 'Active session set', 'ok' => (bool) $activeSession],
             ['label' => 'Official registry imported', 'ok' => $metrics['official_students'] > 0],
-            ['label' => 'Photo approval queue available', 'ok' => Schema::hasTable('students') && Schema::hasColumn('students', 'photo_status')],
-            ['label' => 'Exam timetable available', 'ok' => $metrics['today_exams'] > 0 || $this->safeCount('timetables') > 0],
+            ['label' => 'Photo approval queue ready', 'ok' => Schema::hasTable('students') && Schema::hasColumn('students', 'photo_status')],
+            ['label' => 'Schedules time-validated', 'ok' => $timePulse['invalid_schedule'] === 0 && $this->safeCount('timetables') > 0],
             ['label' => 'Exam passes issued', 'ok' => $metrics['qr_issued'] > 0],
             ['label' => 'Examiners configured', 'ok' => $metrics['examiners'] > 0],
             ['label' => 'Audit logging active', 'ok' => $this->safeCount('audit_log') > 0],
-            ['label' => 'Scanner verification active', 'ok' => $metrics['total_scans'] > 0],
         ]);
-
-        $alerts = collect();
-        if (! $activeSession) {
-            $alerts->push(['level' => 'red', 'title' => 'No active session', 'meta' => 'Create or activate an exam session before registration opens.']);
-        }
-        if ($metrics['duplicate'] > 0) {
-            $alerts->push(['level' => 'amber', 'title' => $metrics['duplicate'] . ' duplicate attempts', 'meta' => 'Review verification logs for possible replay attempts.']);
-        }
-        if ($metrics['rejected'] > 0) {
-            $alerts->push(['level' => 'red', 'title' => $metrics['rejected'] . ' rejected scans', 'meta' => 'Inspect rejected exam pass activity.']);
-        }
-        if ($metrics['payments_verified'] > $metrics['qr_issued']) {
-            $alerts->push(['level' => 'amber', 'title' => 'Payments exceed issued exam passes', 'meta' => 'Some paid students may not have an exam pass yet.']);
-        }
-        if ($metrics['students'] > 0 && $metrics['today_exams'] === 0) {
-            $alerts->push(['level' => 'amber', 'title' => 'No exams scheduled today', 'meta' => 'Timetable page has the complete schedule.']);
-        }
 
         $permissions = $this->permissionSummary($request);
         $currentRole = $request->session()->get('examiner_role', 'admin');
-
         $intelligenceReport = app(RiskIntelligenceService::class)->dashboardSummary();
 
         $liveSessions = collect();
+        $staleOpenSessionsCount = 0;
         if (Schema::hasTable('examiner_sessions')) {
-            $liveSessions = DB::table('examiner_sessions')
+            $rawLiveSessions = DB::table('examiner_sessions')
                 ->join('examiners', 'examiner_sessions.examiner_id', '=', 'examiners.examiner_id')
                 ->join('timetables', 'examiner_sessions.timetable_id', '=', 'timetables.id')
                 ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
@@ -4548,37 +4717,33 @@ class AdminWebController extends Controller
                     'timetables.course_code',
                     'timetables.course_title',
                     'timetables.venue',
+                    'timetables.exam_date',
+                    'timetables.start_time',
+                    'timetables.end_time',
+                    'timetables.status',
                     'timetables.assessment_type',
                     'timetables.exam_session_id as session_id',
                     'departments.dept_name',
                 )
                 ->orderBy('examiner_sessions.started_at')
-                ->get()
-                ->map(function ($row) {
-                    $checkedIn = Schema::hasTable('attendance_records')
-                        ? DB::table('attendance_records')
-                            ->where('timetable_id', $row->timetable_id)
-                            ->where('session_id', $row->session_id)
-                            ->count()
-                        : 0;
-                    $row->checked_in_count = $checkedIn;
-                    $row->elapsed_minutes  = (int) round(\Carbon\Carbon::parse($row->started_at)->diffInMinutes(now()));
-                    return $row;
-                });
-        }
+                ->get();
 
-        $unconfirmedAssessments = Schema::hasTable('timetables')
-            ? DB::table('timetables')
-                ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
-                ->when($activeSession, fn ($q) => $q->where('timetables.exam_session_id', $activeSession->session_id))
-                ->where('timetables.status', '!=', 'cancelled')
-                ->when($hasRegisterStatusCol, fn ($q) => $q->where(fn ($sub) => $sub->whereNull('timetables.register_status')->orWhere('timetables.register_status', '!=', 'confirmed')))
-                ->select('timetables.id', 'timetables.course_code', 'timetables.course_title', 'timetables.exam_date', 'timetables.assessment_type', 'departments.dept_name')
-                ->orderBy('timetables.exam_date')
-                ->orderBy('timetables.start_time')
-                ->limit(5)
-                ->get()
-            : collect();
+            foreach ($rawLiveSessions as $ls) {
+                $ls->time_status = $timeService->getStatus($ls, $lagosNow);
+                if ($ls->time_status->isHistorical()) {
+                    $staleOpenSessionsCount++;
+                    continue;
+                }
+                $ls->checked_in_count = $hasAttendanceRecords
+                    ? DB::table('attendance_records')
+                        ->where('timetable_id', $ls->timetable_id)
+                        ->where('session_id', $ls->session_id)
+                        ->count()
+                    : 0;
+                $ls->elapsed_minutes = (int) round(Carbon::parse($ls->started_at)->diffInMinutes(now()));
+                $liveSessions->push($ls);
+            }
+        }
 
         $attendanceOverview = [
             'checked_in' => 0,
@@ -4598,7 +4763,22 @@ class AdminWebController extends Controller
             ];
         }
 
-        return compact('activeSession', 'metrics', 'riskMetrics', 'todaysExams', 'unconfirmedAssessments', 'attendanceOverview', 'recentLogs', 'recentActivity', 'readiness', 'alerts', 'permissions', 'currentRole', 'intelligenceReport', 'liveSessions');
+        return compact(
+            'activeSession',
+            'metrics',
+            'riskMetrics',
+            'timePulse',
+            'lagosNow',
+            'attendanceOverview',
+            'recentLogs',
+            'recentActivity',
+            'readiness',
+            'permissions',
+            'currentRole',
+            'intelligenceReport',
+            'liveSessions',
+            'staleOpenSessionsCount'
+        );
     }
 
     private function verificationLogQuery(Request $request)
@@ -4654,21 +4834,36 @@ class AdminWebController extends Controller
 
     private function scanDetailPayload(int $logId): ?array
     {
-        $timetableSelect = Schema::hasColumn('qr_tokens', 'timetable_id')
+        $hasQtTt = Schema::hasColumn('qr_tokens', 'timetable_id');
+        $hasVlTt = Schema::hasColumn('verification_logs', 'timetable_id');
+        $timetableSelect = $hasQtTt
             ? 'qr_tokens.timetable_id'
-            : DB::raw('NULL as timetable_id');
+            : ($hasVlTt ? 'verification_logs.timetable_id as timetable_id' : DB::raw('NULL as timetable_id'));
 
-        $scan = DB::table('verification_logs')
+        $scanQuery = DB::table('verification_logs')
             ->leftJoin('qr_tokens', 'verification_logs.token_id', '=', 'qr_tokens.token_id')
             ->leftJoin('students', 'qr_tokens.student_id', '=', 'students.matric_no')
             ->leftJoin('official_students', 'qr_tokens.student_id', '=', 'official_students.matric_number')
             ->leftJoin('departments', 'students.department_id', '=', 'departments.dept_id')
             ->leftJoin('exam_sessions', 'students.session_id', '=', 'exam_sessions.session_id')
             ->leftJoin('examiners', 'verification_logs.examiner_id', '=', 'examiners.examiner_id')
-            ->leftJoin('timetables as vl_tt', 'verification_logs.timetable_id', '=', 'vl_tt.id')
-            ->leftJoin('timetables as qt_tt', 'qr_tokens.timetable_id', '=', 'qt_tt.id')
-            ->where('verification_logs.log_id', $logId)
-            ->select(
+            ->where('verification_logs.log_id', $logId);
+
+        if ($hasVlTt) {
+            $scanQuery->leftJoin('timetables as vl_tt', 'verification_logs.timetable_id', '=', 'vl_tt.id');
+        }
+        if ($hasQtTt) {
+            $scanQuery->leftJoin('timetables as qt_tt', 'qr_tokens.timetable_id', '=', 'qt_tt.id');
+        }
+
+        $courseExpr = fn (string $col): string => match (true) {
+            $hasVlTt && $hasQtTt => "COALESCE(vl_tt.{$col}, qt_tt.{$col})",
+            $hasVlTt => "vl_tt.{$col}",
+            $hasQtTt => "qt_tt.{$col}",
+            default => 'NULL',
+        };
+
+        $scan = $scanQuery->select(
                 'verification_logs.*',
                 'qr_tokens.student_id as matric_no',
                 'qr_tokens.status as token_status',
@@ -4687,11 +4882,11 @@ class AdminWebController extends Controller
                 'exam_sessions.academic_year',
                 'examiners.full_name as examiner_name',
                 'examiners.username as examiner_username',
-                DB::raw('COALESCE(vl_tt.course_code, qt_tt.course_code) as course_code'),
-                DB::raw('COALESCE(vl_tt.course_title, qt_tt.course_title) as course_title'),
-                DB::raw('COALESCE(vl_tt.venue, qt_tt.venue) as venue'),
-                DB::raw('COALESCE(vl_tt.assessment_type, qt_tt.assessment_type) as assessment_type'),
-                DB::raw('COALESCE(vl_tt.exam_date, qt_tt.exam_date) as scan_exam_date')
+                DB::raw($courseExpr('course_code') . ' as course_code'),
+                DB::raw($courseExpr('course_title') . ' as course_title'),
+                DB::raw($courseExpr('venue') . ' as venue'),
+                DB::raw($courseExpr('assessment_type') . ' as assessment_type'),
+                DB::raw($courseExpr('exam_date') . ' as scan_exam_date')
             )
             ->first();
 
@@ -4741,7 +4936,7 @@ class AdminWebController extends Controller
                 ->where('department_id', $student->department_id)
                 ->where('level', (string) ($student->level ?? ''))
                 ->when($tokenTimetableId, fn ($query, $id) => $query->where('id', $id))
-                ->when(! $tokenTimetableId, fn ($query) => $query->whereDate('exam_date', today()))
+                ->when(! $tokenTimetableId, fn ($query) => $query->whereDate('exam_date', app(AssessmentTimeService::class)->getTodayDateString()))
                 ->orderBy('start_time')
                 ->first()
             : null;
@@ -5237,6 +5432,11 @@ class AdminWebController extends Controller
         ];
 
         $groupingService = app(AttendanceGroupingService::class);
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+        if ($timetables->isNotEmpty()) {
+            $timetables = $timeService->evaluateCollection($timetables, $lagosNow);
+        }
         $result = $groupingService->getGroupedAttendance($selectedSessionId, $selectedTimetableId ?: null, $filters);
 
         $hierarchy             = $result['hierarchy'];
@@ -5246,6 +5446,9 @@ class AdminWebController extends Controller
         $totalStudentsCount    = $result['total_students_count'];
         $totalDepartmentsCount = $result['total_departments_count'];
         $selectedTimetable     = $result['timetable'];
+        if ($selectedTimetable) {
+            $selectedTimetable->time_status = $timeService->getStatus($selectedTimetable, $lagosNow);
+        }
 
         $examinationOverview = $groupingService->getExaminationOverview($selectedSessionId, $filters);
         $assessmentOverview  = $groupingService->getAssessmentOverview($selectedSessionId, $filters);
@@ -5329,7 +5532,10 @@ class AdminWebController extends Controller
             return response()->json(['sessions' => []]);
         }
 
-        $sessions = DB::table('examiner_sessions')
+        $timeService = app(AssessmentTimeService::class);
+        $lagosNow = $timeService->getNow();
+
+        $allOpen = DB::table('examiner_sessions')
             ->join('examiners', 'examiner_sessions.examiner_id', '=', 'examiners.examiner_id')
             ->join('timetables', 'examiner_sessions.timetable_id', '=', 'timetables.id')
             ->leftJoin('departments', 'timetables.department_id', '=', 'departments.dept_id')
@@ -5344,29 +5550,42 @@ class AdminWebController extends Controller
                 'timetables.course_title',
                 'timetables.venue',
                 'timetables.assessment_type',
+                'timetables.exam_date',
                 'timetables.start_time',
+                'timetables.end_time',
+                'timetables.status',
                 'timetables.exam_session_id as session_id',
                 'departments.dept_name',
             )
             ->orderBy('examiner_sessions.started_at')
             ->get()
-            ->map(function ($row) {
+            ->map(function ($row) use ($timeService, $lagosNow) {
                 $checkedIn = Schema::hasTable('attendance_records')
                     ? DB::table('attendance_records')
                         ->where('timetable_id', $row->timetable_id)
                         ->where('session_id', $row->session_id)
                         ->count()
                     : 0;
+                $row->time_status = $timeService->getStatus($row, $lagosNow);
                 $row->checked_in_count = $checkedIn;
                 $row->elapsed_minutes  = (int) round(\Carbon\Carbon::parse($row->started_at)->diffInMinutes(now()));
                 return $row;
             });
 
+        $activeLiveSessions = $allOpen->filter(fn ($s) => $s->time_status->isOperational())->values();
+        $expiredOpenSessions = $allOpen->filter(fn ($s) => ! $s->time_status->isOperational())->values();
+
         if ($request->expectsJson()) {
-            return response()->json(['sessions' => $sessions]);
+            return response()->json([
+                'sessions'         => $activeLiveSessions,
+                'expired_sessions' => $expiredOpenSessions,
+            ]);
         }
 
-        return view('admin.live-sessions', ['liveSessions' => $sessions]);
+        return view('admin.live-sessions', [
+            'liveSessions'        => $activeLiveSessions,
+            'expiredOpenSessions' => $expiredOpenSessions,
+        ]);
     }
 
     public function sessionAudits(Request $request)

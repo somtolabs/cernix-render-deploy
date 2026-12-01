@@ -20,7 +20,7 @@ Optional columns:
 
 `status` should be `active` or `inactive`. Blank status values default to `active`.
 
-During import, CERNIX trims spaces from each value. If a matric number already exists, the official student record is updated instead of duplicated. Invalid rows are skipped and recorded in the import summary.
+During import, SAVES trims spaces from each value. If a matric number already exists, the official student record is updated instead of duplicated. Invalid rows are skipped and recorded in the import summary.
 
 ## Why CSV
 

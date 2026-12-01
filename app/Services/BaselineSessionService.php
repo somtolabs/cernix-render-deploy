@@ -21,14 +21,21 @@ class BaselineSessionService
             $now = now();
 
             if (! $session) {
-                return (int) DB::table('exam_sessions')->insertGetId($identity + [
+                $payload = $identity + [
                     'fee_amount' => 100000.00,
                     'aes_key' => bin2hex(random_bytes(32)),
                     'hmac_secret' => bin2hex(random_bytes(32)),
                     'is_active' => ! $activeSessionExists,
                     'created_at' => $now,
                     'updated_at' => $now,
-                ], 'session_id');
+                ];
+                if (! $activeSessionExists && \Illuminate\Support\Facades\Schema::hasColumn('exam_sessions', 'is_locked')) {
+                    $payload['is_locked'] = true;
+                    $payload['established_at'] = $now;
+                    $payload['established_by'] = 'system-baseline';
+                }
+
+                return (int) DB::table('exam_sessions')->insertGetId($payload, 'session_id');
             }
 
             $updates = [];
@@ -47,6 +54,15 @@ class BaselineSessionService
 
             if (! $activeSessionExists) {
                 $updates['is_active'] = true;
+                if (\Illuminate\Support\Facades\Schema::hasColumn('exam_sessions', 'is_locked')) {
+                    $updates['is_locked'] = true;
+                    $updates['established_at'] = $session->established_at ?? $now;
+                    $updates['established_by'] = $session->established_by ?? 'system-baseline';
+                }
+            } elseif ((bool) $session->is_active && \Illuminate\Support\Facades\Schema::hasColumn('exam_sessions', 'is_locked') && ! (bool) ($session->is_locked ?? false)) {
+                $updates['is_locked'] = true;
+                $updates['established_at'] = $session->established_at ?? $now;
+                $updates['established_by'] = $session->established_by ?? 'system-baseline';
             }
 
             if ($updates !== []) {

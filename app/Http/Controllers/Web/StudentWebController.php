@@ -152,16 +152,20 @@ class StudentWebController extends Controller
         ]);
     }
 
-    // Complete registration: password + ID card + selfie
+    // Complete registration: password + ID card + selfie (+ optional deferred or immediate profile photo)
     public function completeOnboarding(Request $request): JsonResponse|RedirectResponse
     {
         $idCardRule = $this->settingBoolean('require_id_card_upload', true) ? 'required' : 'nullable';
+        $deferProfilePhoto = $request->boolean('defer_profile_photo');
+        $profileRule = $deferProfilePhoto ? 'nullable' : 'required';
+
         $data = $request->validate([
-            'matric_no'        => ['required', 'string', 'max:50'],
-            'password'         => ['required', 'string', 'min:8', 'confirmed'],
-            'id_card'          => [$idCardRule, 'file', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:5120'],
-            'selfie'           => ['required', 'file', 'mimes:jpg,jpeg,png,heic,heif', 'max:4096'],
-            'profile_photo'    => ['required', 'file', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:4096'],
+            'matric_no'          => ['required', 'string', 'max:50'],
+            'password'           => ['required', 'string', 'min:8', 'confirmed'],
+            'id_card'            => [$idCardRule, 'file', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:5120'],
+            'selfie'             => ['required', 'file', 'mimes:jpg,jpeg,png,heic,heif', 'max:4096'],
+            'profile_photo'      => [$profileRule, 'file', 'mimes:jpg,jpeg,png,webp,heic,heif', 'max:4096'],
+            'defer_profile_photo'=> ['nullable', 'boolean'],
         ]);
 
         $session = DB::table('exam_sessions')->where('is_active', true)->first();
@@ -179,11 +183,12 @@ class StudentWebController extends Controller
             $matric = $parts['matric_number'];
 
             $official = $this->assertOfficialStudentCanRegister($matric, $parts);
+            $studentCols = array_flip(Schema::getColumnListing('students'));
 
             $existingStudent = DB::table('students')->where('matric_no', $matric)->first();
 
             if ($existingStudent) {
-                $hasPassword = Schema::hasColumn('students', 'password') && ! empty($existingStudent->password);
+                $hasPassword = isset($studentCols['password']) && ! empty($existingStudent->password);
 
                 if ($hasPassword) {
                     $msg = 'An account already exists for this matric number. Please log in.';
@@ -193,29 +198,30 @@ class StudentWebController extends Controller
                         : redirect()->route('student.login', ['matric' => $matric])->with('status', $msg);
                 }
 
-                // Account exists but has no password — complete the setup by updating the record
-                $selfiePath       = $this->storePassportPhoto($request, $matric);
-                $idCardPath       = $this->storeIdCard($request, $matric);
-                $profilePhotoPath = $this->storeProfilePhoto($request, $matric);
+                // Account exists but has no password — complete setup cleanly
+                $selfiePath = $this->storePassportPhoto($request, $matric);
+                $idCardPath = $request->hasFile('id_card') ? $this->storeIdCard($request, $matric) : null;
+                $hasProfileFile = $request->hasFile('profile_photo');
+                $profilePhotoPath = $hasProfileFile ? $this->storeProfilePhoto($request, $matric) : null;
 
                 $updateData = ['updated_at' => now()];
-                if (Schema::hasColumn('students', 'password')) {
+                if (isset($studentCols['password'])) {
                     $updateData['password'] = Hash::make($data['password']);
                 }
-                if (Schema::hasColumn('students', 'id_card_path')) {
+                if (isset($studentCols['id_card_path']) && $idCardPath !== null) {
                     $updateData['id_card_path'] = $idCardPath;
                 }
-                if (Schema::hasColumn('students', 'account_status')) {
+                if (isset($studentCols['account_status'])) {
                     $updateData['account_status'] = 'active';
                 }
-                if (Schema::hasColumn('students', 'photo_status')) {
+                if (isset($studentCols['photo_status'])) {
                     $updateData['photo_path']   = $selfiePath;
-                    $updateData['photo_status'] = 'pending_admin_approval';
+                    $updateData['photo_status'] = $hasProfileFile ? 'pending_admin_approval' : 'pending_photo_upload';
                 }
-                if (Schema::hasColumn('students', 'profile_photo_path')) {
+                if (isset($studentCols['profile_photo_path']) && $profilePhotoPath !== null) {
                     $updateData['profile_photo_path'] = $profilePhotoPath;
                 }
-                if (Schema::hasColumn('students', 'profile_photo_locked_at')) {
+                if (isset($studentCols['profile_photo_locked_at']) && $profilePhotoPath !== null) {
                     $updateData['profile_photo_locked_at'] = now();
                 }
 
@@ -226,45 +232,46 @@ class StudentWebController extends Controller
 
                 app(AuditService::class)->logAction($matric, 'student', 'student.setup_completed', [
                     'session_id' => $session->session_id,
+                    'profile_photo_deferred' => ! $hasProfileFile,
                 ]);
 
-                app(AuditService::class)->logAction($matric, 'student', 'student.profile_photo_locked', [
-                    'session_id' => $session->session_id,
-                    'profile_photo_path' => $profilePhotoPath,
-                ]);
+                if ($profilePhotoPath !== null) {
+                    app(AuditService::class)->logAction($matric, 'student', 'student.profile_photo_locked', [
+                        'session_id' => $session->session_id,
+                        'profile_photo_path' => $profilePhotoPath,
+                    ]);
+                }
 
                 $redirectUrl = route('student.dashboard');
 
                 return $request->expectsJson()
-                    ? response()->json(['success' => true, 'redirect_url' => $redirectUrl])
+                    ? response()->json([
+                        'success'          => true,
+                        'account_created'  => true,
+                        'photo_upload_url' => route('student.profile.photo.store'),
+                        'redirect_url'     => $redirectUrl,
+                    ])
                     : redirect($redirectUrl);
             }
 
-            $selfiePath       = $this->storePassportPhoto($request, $matric);
-            $idCardPath       = $this->storeIdCard($request, $matric);
-            $profilePhotoPath = $this->storeProfilePhoto($request, $matric);
+            $selfiePath = $this->storePassportPhoto($request, $matric);
+            $idCardPath = $request->hasFile('id_card') ? $this->storeIdCard($request, $matric) : null;
+            $hasProfileFile = $request->hasFile('profile_photo');
+            $profilePhotoPath = $hasProfileFile ? $this->storeProfilePhoto($request, $matric) : null;
 
             $result = $this->registrationService->registerStudent([
-                'matric_no'      => $matric,
-                'session_id'     => (int) $session->session_id,
-                'photo_path'     => $selfiePath,
-                'id_card_path'   => $idCardPath,
-                'password'       => Hash::make($data['password']),
-                'account_status' => 'active',
+                'matric_no'               => $matric,
+                'session_id'              => (int) $session->session_id,
+                'official_student'        => $official,
+                'session'                 => $session,
+                'photo_path'              => $selfiePath,
+                'id_card_path'            => $idCardPath,
+                'photo_status'            => $hasProfileFile ? 'pending_admin_approval' : 'pending_photo_upload',
+                'profile_photo_path'      => $profilePhotoPath,
+                'profile_photo_locked_at' => $profilePhotoPath ? now() : null,
+                'password'                => Hash::make($data['password']),
+                'account_status'          => 'active',
             ]);
-
-            // Lock the profile photo immediately upon registration.
-            $lockUpdates = [];
-            if (Schema::hasColumn('students', 'profile_photo_path')) {
-                $lockUpdates['profile_photo_path'] = $profilePhotoPath;
-            }
-            if (Schema::hasColumn('students', 'profile_photo_locked_at')) {
-                $lockUpdates['profile_photo_locked_at'] = now();
-            }
-            if ($lockUpdates) {
-                $lockUpdates['updated_at'] = now();
-                DB::table('students')->where('matric_no', $matric)->update($lockUpdates);
-            }
 
             $request->session()->put('student_matric_no', $matric);
             $request->session()->put('student_session_id', (int) $session->session_id);
@@ -274,22 +281,30 @@ class StudentWebController extends Controller
                 'student',
                 'student.registered',
                 [
-                    'session_id'   => $session->session_id,
-                    'photo_status' => $result['data']['photo_status'] ?? 'pending_admin_approval',
-                    'has_id_card'  => true,
-                    'has_password' => true,
+                    'session_id'             => $session->session_id,
+                    'photo_status'           => $result['data']['photo_status'] ?? 'pending_admin_approval',
+                    'has_id_card'            => $idCardPath !== null,
+                    'has_password'           => true,
+                    'profile_photo_deferred' => ! $hasProfileFile,
                 ]
             );
 
-            app(AuditService::class)->logAction($matric, 'student', 'student.profile_photo_locked', [
-                'session_id' => $session->session_id,
-                'profile_photo_path' => $profilePhotoPath,
-            ]);
+            if ($profilePhotoPath !== null) {
+                app(AuditService::class)->logAction($matric, 'student', 'student.profile_photo_locked', [
+                    'session_id'         => $session->session_id,
+                    'profile_photo_path' => $profilePhotoPath,
+                ]);
+            }
 
             $redirectUrl = route('student.dashboard');
 
             return $request->expectsJson()
-                ? response()->json(['success' => true, 'redirect_url' => $redirectUrl])
+                ? response()->json([
+                    'success'          => true,
+                    'account_created'  => true,
+                    'photo_upload_url' => route('student.profile.photo.store'),
+                    'redirect_url'     => $redirectUrl,
+                ])
                 : redirect($redirectUrl);
         } catch (\Throwable $e) {
             Log::warning('Student onboarding failed.', ['exception' => $e::class, 'message' => $e->getMessage()]);

@@ -236,4 +236,84 @@ class AssessmentTimeServiceTest extends TestCase
             $this->assertSame(AssessmentTimeService::SCAN_EARLY, $status->scan_classification, "Failed for {$type}");
         }
     }
+
+    public function test_lifecycle_helpers_and_relative_labels_distinguish_operational_vs_historical(): void
+    {
+        $now = Carbon::parse('2026-11-17 10:00:00', 'Africa/Lagos');
+
+        $tomorrow = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-11-18',
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]), $now);
+        $this->assertTrue($tomorrow->isActiveOrUpcoming());
+        $this->assertFalse($tomorrow->isOperational());
+        $this->assertFalse($tomorrow->isHistorical());
+        $this->assertStringContainsString('Tomorrow', (string) $tomorrow->relative_label);
+
+        $active = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-11-17',
+            'start_time' => '09:00:00',
+            'end_time' => '11:00:00',
+        ]), $now);
+        $this->assertTrue($active->isOperational());
+        $this->assertTrue($active->isActiveOrUpcoming());
+        $this->assertFalse($active->isHistorical());
+        $this->assertStringContainsString('Currently in progress', (string) $active->relative_label);
+        $this->assertSame('2h', $active->duration_label);
+
+        $grace = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-11-17',
+            'start_time' => '08:00:00',
+            'end_time' => '09:55:00',
+        ]), $now);
+        $this->assertTrue($grace->isOperational());
+        $this->assertTrue($grace->isLateScanning());
+        $this->assertFalse($grace->can_enter);
+        $this->assertTrue($grace->can_depart);
+        $this->assertStringContainsString('Departure grace active', (string) $grace->relative_label);
+
+        $endedEarlierToday = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-11-17',
+            'start_time' => '07:00:00',
+            'end_time' => '09:00:00',
+        ]), $now);
+        $this->assertTrue($endedEarlierToday->isHistorical());
+        $this->assertFalse($endedEarlierToday->isOperational());
+        $this->assertFalse($endedEarlierToday->isActiveOrUpcoming());
+        $this->assertStringContainsString('Examination ended', (string) $endedEarlierToday->relative_label);
+
+        $endedYesterday = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-11-16',
+            'start_time' => '09:00:00',
+            'end_time' => '12:00:00',
+        ]), $now);
+        $this->assertTrue($endedYesterday->isHistorical());
+        $this->assertTrue($endedYesterday->isRecentlyCompleted());
+        $this->assertFalse($endedYesterday->isOldHistorical());
+        $this->assertStringContainsString('Ended', (string) $endedYesterday->relative_label);
+        $this->assertSame('Was Writing (No Exit)', $endedYesterday->attendanceStatusLabel('checked_in'));
+        $this->assertSame('Not Checked In', $endedYesterday->attendanceStatusLabel('absent'));
+        $this->assertSame('Was Present', $endedYesterday->presenceMetricLabel());
+
+        $endedMonthsAgo = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-08-10',
+            'start_time' => '09:00:00',
+            'end_time' => '12:00:00',
+        ]), $now);
+        $this->assertTrue($endedMonthsAgo->isOldHistorical());
+        $this->assertFalse($endedMonthsAgo->isRecentlyCompleted());
+        $this->assertSame(AssessmentTimeService::TIER_HISTORICAL, $endedMonthsAgo->temporal_tier);
+
+        // Overnight assessment with explicit end_date across midnight
+        $overnight = $this->service->getStatus($this->sampleAssessment([
+            'exam_date' => '2026-11-17',
+            'end_date'  => '2026-11-18',
+            'start_time' => '23:00:00',
+            'end_time'  => '01:00:00',
+        ]), Carbon::parse('2026-11-18 00:30:00', 'Africa/Lagos'));
+        $this->assertTrue($overnight->isInProgress());
+        $this->assertTrue($overnight->is_cross_midnight);
+        $this->assertSame('Still Writing', $overnight->attendanceStatusLabel('writing'));
+    }
 }

@@ -1,12 +1,12 @@
-# CERNIX Local Demo Data
+# SAVES Local Demo Data
 
-This note describes the local/demo data shape used by CERNIX. It is intended for maintainers and academic testing, not as a public credential sheet.
+This note describes the local/demo data shape used by SAVES. It is intended for maintainers and academic testing, not as a public credential sheet.
 
 In production, students use real university records and real payment references. Demo payment references work only when demo mode is enabled through the environment.
 
 ## Demo Matric Pattern
 
-CERNIX now builds the matric number from the registration selections instead of asking the student to type the full number.
+SAVES validates matriculation numbers against the official student registry and structured institutional faculty/department/level codes.
 
 Format: `YY FF DD NNN`
 

@@ -695,16 +695,22 @@ class AssessmentTimeRestrictionsWorkflowTest extends TestCase
             ]);
         }
 
-        $result = (new ExamPassService(
-            $this->createMock(RemitaService::class),
-            new QrTokenService(new CryptoService),
-        ))->generate(
-            $matric,
-            (int) $session->session_id,
-            $this->timetableId,
-            'TEST-DEMO',
-            100000,
-        );
+        $savedNow = Carbon::getTestNow();
+        Carbon::setTestNow(Carbon::parse("{$this->examDate} 08:45:00", 'Africa/Lagos'));
+        try {
+            $result = (new ExamPassService(
+                $this->createMock(RemitaService::class),
+                new QrTokenService(new CryptoService),
+            ))->generate(
+                $matric,
+                (int) $session->session_id,
+                $this->timetableId,
+                'TEST-DEMO',
+                100000,
+            );
+        } finally {
+            Carbon::setTestNow($savedNow);
+        }
 
         return DB::table('qr_tokens')->where('token_id', $result['token_id'])->first();
     }

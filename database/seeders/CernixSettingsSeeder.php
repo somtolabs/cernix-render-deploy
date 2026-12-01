@@ -19,7 +19,7 @@ class CernixSettingsSeeder extends Seeder
             'school_fee_mapping' => json_encode(DepartmentFees::FEES),
             'demo_mode_enabled' => 'false',
             'institution_name' => 'AAUA',
-            'system_name' => 'CERNIX',
+            'system_name' => 'SAVES',
             'attendance_tracking_enabled' => 'true',
         ];
 

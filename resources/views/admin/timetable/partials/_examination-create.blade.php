@@ -12,12 +12,12 @@
                 </svg>
             </div>
             <div>
-                <h2>Create Coordinated Examination (Single or Multi-Course)</h2>
-                <p>Define an examination period or sitting (e.g. 2026 First Semester Examination), optional defaults, and add multiple independent course papers.</p>
+                <h2>Create Examination Arrangement &amp; Papers</h2>
+                <p>Configure shared overall examination settings once (reference code, optional Remita RRR or fee configuration, and defaults), then add independent examination papers.</p>
             </div>
         </div>
         <div class="tt-panel-toggle-btn">
-            <span class="toggle-text">Open Multi-Course Setup</span>
+            <span class="toggle-text">Create Examination</span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9"/>
             </svg>
@@ -39,15 +39,16 @@
                     <span class="tt-form-group-desc">Parent grouping metadata</span>
                 </div>
                 <div class="tt-grid">
+                    @php
+                        $boundCreateSess = $activeSession ?? $sessions->firstWhere('session_id', (int) $defaultSessionId) ?? $sessions->first();
+                    @endphp
                     <div class="tt-field tt-col-4">
-                        <label>Academic Session <span class="req">*</span></label>
-                        <select name="exam_session_id" required>
-                            @foreach($sessions as $session)
-                                <option value="{{ $session->session_id }}" @selected((string)$defaultSessionId === (string)$session->session_id)>
-                                    {{ $session->semester }} &mdash; {{ $session->academic_year }}
-                                </option>
-                            @endforeach
-                        </select>
+                        <label>Academic Session</label>
+                        <input type="hidden" name="exam_session_id" value="{{ $boundCreateSess->session_id ?? $defaultSessionId }}">
+                        <div style="min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg);font-size:13px;font-weight:700;color:var(--ink)">
+                            <span>{{ $boundCreateSess ? ($boundCreateSess->semester . ' — ' . $boundCreateSess->academic_year) : 'Not Established' }}</span>
+                            <span class="admin-status green" style="font-size:10px">Protected</span>
+                        </div>
                     </div>
                     <div class="tt-field tt-col-4">
                         <label>Assessment Category <span class="req">*</span></label>
@@ -74,8 +75,37 @@
 
             <div class="tt-form-group" style="margin-bottom:16px">
                 <div class="tt-form-group-head">
-                    <span class="tt-form-group-title">2. Parent Defaults (Optional — Inherited Unless Overridden Per Course)</span>
-                    <span class="tt-form-group-desc">Leave blank if each course varies</span>
+                    <span class="tt-form-group-title">2. Shared Payment &amp; Remita Configuration (Overall Examination)</span>
+                    <span class="tt-form-group-desc">Entered once here and inherited by papers unless overridden</span>
+                </div>
+                <div class="tt-grid">
+                    <div class="tt-field tt-col-3">
+                        <label>Fee Clearance Policy</label>
+                        <select name="payment_required">
+                            <option value="inherit" @selected(old('payment_required', 'inherit') === 'inherit')>Follow Category Policy</option>
+                            <option value="1" @selected(old('payment_required') === '1')>Payment Required Across Papers</option>
+                            <option value="0" @selected(old('payment_required') === '0')>Payment Not Required</option>
+                        </select>
+                    </div>
+                    <div class="tt-field tt-col-4">
+                        <label>Shared Remita RRR / Fee Reference <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--ink-4)">Optional</span></label>
+                        <input name="shared_rrr_reference" class="mono" value="{{ old('shared_rrr_reference') }}" placeholder="e.g. TEST-DEMO or shared RRR" style="text-transform:uppercase">
+                    </div>
+                    <div class="tt-field tt-col-3">
+                        <label>Remita Service Type ID <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--ink-4)">Optional</span></label>
+                        <input name="remita_service_type_id" class="mono" value="{{ old('remita_service_type_id') }}" placeholder="Bursary service ID">
+                    </div>
+                    <div class="tt-field tt-col-2">
+                        <label>Expected Fee (₦)</label>
+                        <input type="number" step="0.01" min="0" name="expected_fee_amount" value="{{ old('expected_fee_amount') }}" placeholder="Dept default">
+                    </div>
+                </div>
+            </div>
+
+            <div class="tt-form-group" style="margin-bottom:16px">
+                <div class="tt-form-group-head">
+                    <span class="tt-form-group-title">3. Parent Schedule Defaults (Optional — Inherited Unless Overridden Per Paper)</span>
+                    <span class="tt-form-group-desc">Leave blank if each paper varies</span>
                 </div>
                 <div class="tt-grid">
                     <div class="tt-field tt-col-4">
@@ -128,8 +158,8 @@
 
             <div class="tt-form-group" style="margin-bottom:16px">
                 <div class="tt-form-group-head">
-                    <span class="tt-form-group-title">3. Course Assessments in This Examination</span>
-                    <button type="button" class="admin-action ghost" id="addExamCourseRowBtn" style="min-height:30px;padding:0 10px;font-size:11.5px">+ Add Another Course</button>
+                    <span class="tt-form-group-title">4. Examination Papers (Course Assessments)</span>
+                    <button type="button" class="admin-action ghost" id="addExamCourseRowBtn" style="min-height:30px;padding:0 10px;font-size:11.5px">+ Add Another Paper</button>
                 </div>
                 <div id="multiExamCoursesList" style="display:grid;gap:12px">
                     <div class="multi-course-item" data-idx="0" style="padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)">

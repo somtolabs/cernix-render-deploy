@@ -66,29 +66,53 @@ class AdminApiTest extends TestCase
         $this->assertCount(1, $response->json('data'));
     }
 
-    public function test_admin_can_create_session(): void
+    public function test_ordinary_admin_cannot_create_session_and_super_admin_can_establish_when_none_active(): void
     {
-        $response = $this->withToken($this->adminToken)->postJson('/api/admin/sessions', [
+        // Ordinary admin is rejected (Super Admin authority only)
+        $this->withToken($this->adminToken)->postJson('/api/admin/sessions', [
             'semester'      => 'Second Semester',
             'academic_year' => '2025/2026',
+            'fee_amount'    => 8000,
+        ])->assertStatus(403);
+
+        // Once active session is established, even Super Admin cannot overwrite via casual POST
+        auth('api')->forgetUser();
+        $superAdmin = User::factory()->create(['role' => 'SUPER_ADMIN']);
+        $superToken = auth('api')->login($superAdmin);
+
+        $this->withToken($superToken)->postJson('/api/admin/sessions', [
+            'semester'      => 'Second Semester',
+            'academic_year' => '2026/2027',
+            'fee_amount'    => 8000,
+        ])->assertStatus(409);
+
+        // When no active session exists yet, Super Admin establishes it once and locks it active
+        DB::table('exam_sessions')->update(['is_active' => false]);
+        $response = $this->withToken($superToken)->postJson('/api/admin/sessions', [
+            'semester'      => 'Second Semester',
+            'academic_year' => '2026/2027',
             'fee_amount'    => 8000,
         ]);
 
         $response->assertStatus(201)
                  ->assertJsonPath('status', 'success')
                  ->assertJsonPath('data.semester', 'Second Semester')
-                 ->assertJson(['data' => ['is_active' => false]]);
+                 ->assertJson(['data' => ['is_active' => 1]]);
 
-        $this->assertDatabaseHas('exam_sessions', ['semester' => 'Second Semester']);
+        $this->assertDatabaseHas('exam_sessions', ['semester' => 'Second Semester', 'academic_year' => '2026/2027', 'is_active' => true]);
     }
 
     public function test_create_session_validates_required_fields(): void
     {
-        $this->withToken($this->adminToken)->postJson('/api/admin/sessions', [])
+        $superAdmin = User::factory()->create(['role' => 'SUPER_ADMIN']);
+        $superToken = JWTAuth::fromUser($superAdmin);
+        DB::table('exam_sessions')->update(['is_active' => false]);
+
+        $this->withToken($superToken)->postJson('/api/admin/sessions', [])
              ->assertStatus(422);
     }
 
-    public function test_admin_can_activate_session(): void
+    public function test_super_admin_cannot_casually_replace_established_active_session_via_activate(): void
     {
         $newId = DB::table('exam_sessions')->insertGetId([
             'semester'      => 'Second Semester',
@@ -101,7 +125,22 @@ class AdminApiTest extends TestCase
             'updated_at'    => now(),
         ]);
 
+        // Ordinary admin rejected with 403
         $this->withToken($this->adminToken)->patchJson("/api/admin/sessions/{$newId}/activate")
+             ->assertStatus(403);
+
+        // Active session already exists -> casual replacement rejected with 409
+        auth('api')->forgetUser();
+        $superAdmin = User::factory()->create(['role' => 'SUPER_ADMIN']);
+        $superToken = auth('api')->login($superAdmin);
+
+        $this->withToken($superToken)->patchJson("/api/admin/sessions/{$newId}/activate")
+             ->assertStatus(409);
+
+        // When no active session is currently active, Super Admin may establish the unactivated session once
+        DB::table('exam_sessions')->where('session_id', '!=', $newId)->update(['is_active' => false]);
+
+        $this->withToken($superToken)->patchJson("/api/admin/sessions/{$newId}/activate")
              ->assertStatus(200)
              ->assertJsonPath('status', 'success');
 
@@ -111,7 +150,10 @@ class AdminApiTest extends TestCase
 
     public function test_activate_nonexistent_session_returns_404(): void
     {
-        $this->withToken($this->adminToken)->patchJson('/api/admin/sessions/99999/activate')
+        $superAdmin = User::factory()->create(['role' => 'SUPER_ADMIN']);
+        $superToken = JWTAuth::fromUser($superAdmin);
+
+        $this->withToken($superToken)->patchJson('/api/admin/sessions/99999/activate')
              ->assertStatus(404);
     }
 

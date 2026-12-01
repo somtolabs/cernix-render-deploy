@@ -55,7 +55,10 @@
     @include('student.partials.exam-access-id')
     <p id="save-qr-err" style="text-align:center;font-size:12px;font-weight:700;color:var(--red);margin:10px 0 0;display:none"></p>
     <div class="qr-pass-actions no-print">
-        <a class="btn btn-ghost" href="{{ route('student.timetable', ['type' => \App\Services\AssessmentTimeService::normalizeType($passExam->assessment_type ?? null)]) }}">&larr; Back to Schedule</a>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a class="btn btn-ghost" href="{{ route('student.generate-exam-pass') }}">&larr; All Exam Passes</a>
+            <a class="btn btn-ghost" href="{{ route('student.timetable', ['type' => \App\Services\AssessmentTimeService::normalizeType($passExam->assessment_type ?? null)]) }}">Schedule</a>
+        </div>
         <div style="display:flex;gap:9px;flex-wrap:wrap">
             <a class="btn btn-ghost" href="{{ route('student.exam-pass.course', ['timetable' => $passExam->id]) }}">Print Course QR</a>
             <button class="btn btn-primary" type="button" id="saveExamAccessId">Save Course QR</button>

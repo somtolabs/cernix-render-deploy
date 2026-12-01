@@ -22,6 +22,11 @@ class AssessmentTimeStatus
         public readonly string $badge_label,
         public readonly string $badge_class,
         public readonly ?string $admin_action_required = null,
+        public readonly ?string $relative_label = null,
+        public readonly ?string $duration_label = null,
+        public readonly string $temporal_tier = AssessmentTimeService::TIER_UPCOMING,
+        public readonly string $tier_label = 'Upcoming',
+        public readonly bool $is_cross_midnight = false,
     ) {}
 
     public function isUpcoming(): bool
@@ -62,6 +67,126 @@ class AssessmentTimeStatus
     public function isInvalidSchedule(): bool
     {
         return $this->state === AssessmentTimeService::STATE_INVALID_SCHEDULE;
+    }
+
+    /** Whether scanning / hall operation is currently active (early, regular, or departure grace). */
+    public function isOperational(): bool
+    {
+        return in_array($this->state, [
+            AssessmentTimeService::STATE_EARLY_SCANNING,
+            AssessmentTimeService::STATE_IN_PROGRESS,
+            AssessmentTimeService::STATE_LATE_SCANNING,
+        ], true);
+    }
+
+    /** Whether assessment has not finished yet (upcoming, early, in-progress, or departure grace). */
+    public function isActiveOrUpcoming(): bool
+    {
+        return $this->state === AssessmentTimeService::STATE_UPCOMING || $this->isOperational();
+    }
+
+    /** Whether assessment belongs in historical records (ended, completed, or cancelled). */
+    public function isHistorical(): bool
+    {
+        return in_array($this->state, [
+            AssessmentTimeService::STATE_ENDED,
+            AssessmentTimeService::STATE_COMPLETED,
+            AssessmentTimeService::STATE_CANCELLED,
+        ], true);
+    }
+
+    public function hasElapsed(): bool
+    {
+        return $this->isHistorical();
+    }
+
+    public function isRecentlyCompleted(): bool
+    {
+        return $this->temporal_tier === AssessmentTimeService::TIER_RECENTLY_COMPLETED;
+    }
+
+    public function isOldHistorical(): bool
+    {
+        return $this->temporal_tier === AssessmentTimeService::TIER_HISTORICAL;
+    }
+
+    /** Context-aware candidate attendance label reflecting live vs elapsed period. */
+    public function attendanceStatusLabel(string $rawStatus, bool $assisted = false): string
+    {
+        $status = strtolower(trim($rawStatus));
+
+        if ($this->hasElapsed()) {
+            return match ($status) {
+                'submitted'               => 'Submitted',
+                'checked_in', 'writing'   => $assisted ? 'Was Writing (Assisted · No Exit)' : 'Was Writing (No Exit)',
+                'flagged'                 => 'Flagged (Post-Exam)',
+                default                   => 'Not Checked In',
+            };
+        }
+
+        return match ($status) {
+            'submitted'             => 'Submitted',
+            'checked_in', 'writing' => $assisted ? 'Writing (Assisted)' : ($this->isLateScanning() ? 'Grace Period (Writing)' : 'Still Writing'),
+            'flagged'               => 'Flagged',
+            default                 => $this->isLateScanning() ? 'Entry Closed' : ($this->isOperational() ? 'Awaiting Entry' : 'No Attendance'),
+        };
+    }
+
+    public function presenceMetricLabel(): string
+    {
+        return $this->hasElapsed() ? 'Was Present' : 'Present';
+    }
+
+    public function inProgressMetricLabel(): string
+    {
+        return $this->hasElapsed() ? 'Was Writing (No Exit)' : 'Still Writing';
+    }
+
+    public function absentMetricLabel(): string
+    {
+        return $this->hasElapsed() ? 'Not Checked In' : 'Awaiting Entry';
+    }
+
+    /** Centralised hall operational window message for Examiner & Admin hall activity panels. */
+    public function hallWindowSummary(): array
+    {
+        return match ($this->state) {
+            AssessmentTimeService::STATE_EARLY_SCANNING => [
+                'headline' => 'Early Check-In Open',
+                'subline'  => $this->relative_label ?: 'Entry verification active ahead of start time.',
+                'tone'     => 'navy',
+            ],
+            AssessmentTimeService::STATE_IN_PROGRESS => [
+                'headline' => 'Examination Currently In Progress',
+                'subline'  => $this->relative_label ?: 'Hall entry and script submission scans are active.',
+                'tone'     => 'emerald',
+            ],
+            AssessmentTimeService::STATE_LATE_SCANNING => [
+                'headline' => 'Departure Grace Active',
+                'subline'  => $this->relative_label ?: 'New entry closed; script submission scans remain open.',
+                'tone'     => 'amber',
+            ],
+            AssessmentTimeService::STATE_ENDED, AssessmentTimeService::STATE_COMPLETED => [
+                'headline' => $this->isRecentlyCompleted() ? 'Recently Completed · Grace Period Ended' : 'Historical Examination · Window Ended',
+                'subline'  => $this->relative_label ?: 'Operational hall window has elapsed; attendance records preserved for review.',
+                'tone'     => 'neutral',
+            ],
+            AssessmentTimeService::STATE_CANCELLED => [
+                'headline' => 'Assessment Cancelled',
+                'subline'  => 'Hall operations closed for this cancelled assessment.',
+                'tone'     => 'red',
+            ],
+            AssessmentTimeService::STATE_INVALID_SCHEDULE => [
+                'headline' => 'Schedule Incomplete',
+                'subline'  => $this->explanation,
+                'tone'     => 'red',
+            ],
+            default => [
+                'headline' => 'Yet to Begin',
+                'subline'  => $this->relative_label ?: 'Waiting for early check-in window to open.',
+                'tone'     => 'neutral',
+            ],
+        };
     }
 
     public function __get(string $name)
@@ -128,6 +253,11 @@ class AssessmentTimeStatus
             'badge_label'            => $this->badge_label,
             'badge_class'            => $this->badge_class,
             'admin_action_required'  => $this->admin_action_required,
+            'relative_label'         => $this->relative_label,
+            'duration_label'         => $this->duration_label,
+            'temporal_tier'          => $this->temporal_tier,
+            'tier_label'             => $this->tier_label,
+            'is_cross_midnight'      => $this->is_cross_midnight,
         ];
     }
 }

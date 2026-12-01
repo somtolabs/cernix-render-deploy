@@ -143,7 +143,7 @@ final class MatricNumber
 
     public static function demoName(string $studentNumber): string
     {
-        return self::DEMO_NAMES[trim($studentNumber)] ?? 'CERNIX Demo Student ' . trim($studentNumber);
+        return self::DEMO_NAMES[trim($studentNumber)] ?? 'SAVES Demo Student ' . trim($studentNumber);
     }
 
     public static function hasDemoPhoto(string $studentNumber): bool

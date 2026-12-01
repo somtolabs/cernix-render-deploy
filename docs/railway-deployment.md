@@ -16,7 +16,7 @@ git push
 
 1. Open Railway and create a new project.
 2. Choose **Deploy from GitHub repo**.
-3. Select the CERNIX repository.
+3. Select the SAVES repository.
 
 ## 3. Add PostgreSQL
 
